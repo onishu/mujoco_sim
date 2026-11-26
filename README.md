@@ -2,33 +2,70 @@
 
 Franka Research 3（単腕）を MuJoCo 上で動かすための環境です。実機へ載せる前の、剛体タスク用のシミュレータです。
 
-いまできることは、Robotiq 2F-85 を付けた FR3 を位置制御で動かし、左右の俯瞰カメラと手首カメラの映像を保存することです。言語指示、把持、双腕、布はまだ入れていません。
+いまできることは、Robotiq 2F-85 を付けた FR3 を位置制御で動かし、左右の俯瞰カメラと手首カメラの映像を保存することです。言語指示、把持、双腕、布はまだ入れていません。方針の詳細は [docs/decisions.md](docs/decisions.md) にあります。
 
-## セットアップ
+## 環境構築
 
-Ubuntu 22.04、Python 3.11 以降で確認しています。システムに入っている CUDA ツールキットは使いません。MuJoCo の描画はドライバ経由の EGL です。
+次のマシンで、この手順の最後まで通しています。
+
+| 項目 | 確認した値 |
+|---|---|
+| OS | Ubuntu 22.04.5 |
+| Python | 3.12.2（3.11 以降なら同じ手順でよい） |
+| GPU | NVIDIA GeForce RTX 3060 12GB |
+| ドライバ | 565.57.01 |
+| MuJoCo | 4.0.1（`requirements.txt` は 3.3 以降） |
+| NumPy | 2.5.5 |
+| imageio | 2.38.2 |
+
+システムに入っている `nvcc` は CUDA 11.8 ですが、この環境では使いません。MuJoCo の描画はドライバ経由の EGL です。PyTorch もまだ入れません。
+
+### 1. リポジトリを取る
+
+```bash
+git clone https://github.com/onishu/mujoco_sim.git
+cd mujoco_sim
+```
+
+### 2. Python 環境を作る
+
+リポジトリの中に仮想環境を作ります。ベース環境や conda の base には入れません。
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install -U pip
 pip install -r requirements.txt
+```
+
+入るものは `mujoco`、`numpy`、`imageio`、`imageio-ffmpeg` です。映像の mp4 は imageio が同梱する ffmpeg で書き出します。システムに ffmpeg を別途入れる必要はありません。
+
+`.venv/` は git の対象外です。
+
+### 3. ロボットモデルを取得する
+
+FR3 とグリッパのメッシュはリポジトリに含めていません。次のコマンドが [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) のコミット `eea4c743` から、必要な2パッケージだけを `third_party/mujoco_menagerie/` にコピーします。
+
+```bash
 python scripts/fetch_assets.py
 ```
 
-`fetch_assets.py` は [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) のコミット `eea4c743` から、次の2モデルだけを `third_party/mujoco_menagerie/` に置きます。
+取得するもの:
 
-- `franka_fr3_v2`（アーム単体。MuJoCo 3.1.3 以降）
-- `robotiq_2f85`
+- `franka_fr3_v2`。アーム単体の MJCF。MuJoCo 3.1.3 以降が必要で、この環境の 4.0.1 で読み込める。
+- `robotiq_2f85`。Robotiq 2F-85。
 
-メッシュはリポジトリには含めません。両方とも Apache-2.0 です。
+どちらも Apache-2.0 です。`third_party/` も git の対象外なので、クローンした直後は必ずこのコマンドを実行します。同じコミットが既にある場合は取り直しません。
 
-## 腕を動かす
+### 4. 腕が動くことを確認する
 
 ```bash
 python scripts/move_arm.py
 ```
 
-関節目標を home → 作業台の上 → 赤い目印の手前 → グリッパを閉じる → 持ち上げる → home の順に送ります。画面は開きません。映像は `outputs/` に出ます。
+画面は開きません。`MUJOCO_GL` が未設定なら EGL を使います。関節の位置目標を、home、作業台の上、赤い目印の手前、グリッパを閉じる、持ち上げる、home の順に送ります。言語指示は使いません。
+
+成功すると、標準出力に指先の移動範囲とグリッパ関節の変化が出て、`outputs/` に映像ができます。このマシンでは指先が約 0.381 m、グリッパ関節が約 0.629 rad 動きました。移動が 0.2 m 未満、または指がほとんど動かない場合は、スクリプトが異常終了します。
 
 | ファイル | 内容 |
 |---|---|
@@ -37,7 +74,9 @@ python scripts/move_arm.py
 | `outputs/wrist.mp4` | 手首カメラ。指の間から先を見る |
 | `outputs/preview.png` | グリッパを閉じた付近の3画面 |
 
-ディスプレイがあるマシンでは、同じ動作を窓で再生できます。
+`outputs/` は git の対象外です。
+
+ディスプレイがあるマシンでは、同じ動作を窓で再生できます。こちらは映像を書きません。
 
 ```bash
 python scripts/move_arm.py --viewer
@@ -45,7 +84,7 @@ python scripts/move_arm.py --viewer
 
 ## シーン
 
-ベース取り付け面が原点です。+X が作業台方向、+Y がロボットから見て左、+Z が上です。
+シーンの組み立ては `fr3_sim/scene.py` です。ベースの取り付け面が原点です。+X が作業台方向、+Y がロボットから見て左、+Z が上です。
 
 | 名前 | 位置 | 画角 |
 |---|---|---|
@@ -59,4 +98,11 @@ python scripts/move_arm.py --viewer
 
 作業台と赤い立方体は、カメラの向きを確認するための見た目だけの物体です。接触は無効です。
 
-方針の記録は [docs/decisions.md](docs/decisions.md) にあります。
+描画は、白い腕が飛ばない設定にしています。カメラ追従のヘッドライトは切り、定向光を2灯だけ使います。背景は白ではなくグレーのグラデーションです。影を有効にすると白い外装に黒い粒が出るため、影は切って、2灯の明暗で形を出しています。
+
+## まだ入れていないもの
+
+- 接触のある pick and place、ベルトコンベア、アセンブリ
+- 言語指示と方策学習
+- FR3 Duo
+- タオルなどの布。Genesis 側は、この単腕の動作が通ったあとで同じロボット構成に揃えて作る

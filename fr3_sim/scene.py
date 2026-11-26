@@ -114,28 +114,51 @@ def build_spec() -> mujoco.MjSpec:
         resolution=[IMAGE_WIDTH, IMAGE_HEIGHT],
     )
 
+    # 既定のヘッドライトはカメラ方向から白い腕を照らして白飛びする。
+    # 定向光だけを使い、背景も白から外す。影は外装に粒状のノイズが出るので切る。
+    headlight = arm.visual.headlight
+    headlight.active = 0
+    headlight.ambient[:] = [0.0, 0.0, 0.0]
+    headlight.diffuse[:] = [0.0, 0.0, 0.0]
+    headlight.specular[:] = [0.0, 0.0, 0.0]
+    arm.visual.rgba.haze[:] = [0.40, 0.44, 0.48, 1.0]
+    arm.add_texture(
+        name="sky",
+        type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
+        builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
+        rgb1=[0.55, 0.58, 0.62],
+        rgb2=[0.25, 0.28, 0.32],
+        width=512,
+        height=3072,
+    )
+
     world = arm.worldbody
     world.add_light(
         name="key",
-        pos=[0.4, 0.0, 1.8],
-        dir=[0.0, 0.0, -1.0],
+        pos=[0.6, -0.4, 1.8],
+        dir=[0.25, 0.35, -1.0],
         type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
-        diffuse=[0.8, 0.8, 0.8],
-        ambient=[0.35, 0.35, 0.35],
+        diffuse=[0.55, 0.55, 0.52],
+        ambient=[0.22, 0.22, 0.23],
+        specular=[0.04, 0.04, 0.04],
+        castshadow=0,
     )
     world.add_light(
         name="fill",
-        pos=[0.2, -0.8, 1.4],
-        dir=[0.1, 0.4, -1.0],
+        pos=[-0.2, 0.8, 1.4],
+        dir=[-0.15, -0.45, -1.0],
         type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
-        diffuse=[0.45, 0.45, 0.5],
+        diffuse=[0.22, 0.22, 0.24],
+        ambient=[0.0, 0.0, 0.0],
+        specular=[0.0, 0.0, 0.0],
+        castshadow=0,
     )
     world.add_geom(
         name="floor",
         type=mujoco.mjtGeom.mjGEOM_PLANE,
         pos=[0.0, 0.0, -0.001],
         size=[0.0, 0.0, 0.01],
-        rgba=[0.82, 0.84, 0.86, 1.0],
+        rgba=[0.45, 0.47, 0.50, 1.0],
         contype=0,
         conaffinity=0,
     )
@@ -144,7 +167,7 @@ def build_spec() -> mujoco.MjSpec:
         type=mujoco.mjtGeom.mjGEOM_BOX,
         pos=[0.55, 0.0, -0.02],
         size=[0.40, 0.45, 0.02],
-        rgba=[0.62, 0.50, 0.36, 1.0],
+        rgba=[0.48, 0.36, 0.24, 1.0],
         contype=0,
         conaffinity=0,
     )
