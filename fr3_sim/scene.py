@@ -48,8 +48,15 @@ LOW_Q = np.array([0.0, 0.35, 0.0, -2.1, 0.0, 2.5, -0.7853])
 GRIPPER_OPEN = 0.0
 GRIPPER_CLOSED = 200.0
 
-# 赤キューブは位置の目印。接触はまだ有効にしない。
+# 動作確認用の目印。接触は持たない。
 MARKER_POS = (0.595, 0.0, 0.02)
+
+# pick and place。立方体は一辺 4 cm。指が面を挟める大きさ。作業台の上面は z=0。
+# 置き位置は奥（+X）。真横だと、指を真下に向けたまま届きにくい。
+CUBE_HALF = 0.02
+PICK_XY = (0.50, 0.00)
+PLACE_XY = (0.68, 0.00)
+TABLE_TOP_Z = 0.0
 
 
 def look_xyaxes(pos, target, world_up=(0.0, 0.0, 1.0)) -> np.ndarray:
@@ -74,7 +81,7 @@ def look_xyaxes(pos, target, world_up=(0.0, 0.0, 1.0)) -> np.ndarray:
     return np.concatenate([cam_x, cam_y])
 
 
-def build_spec() -> mujoco.MjSpec:
+def build_spec(*, pick_place: bool = False) -> mujoco.MjSpec:
     if not assets_ready():
         raise FileNotFoundError(
             "Menagerie のモデルがありません。先に python scripts/fetch_assets.py を実行してください。"
@@ -162,7 +169,7 @@ def build_spec() -> mujoco.MjSpec:
         contype=0,
         conaffinity=0,
     )
-    world.add_geom(
+    table = world.add_geom(
         name="table",
         type=mujoco.mjtGeom.mjGEOM_BOX,
         pos=[0.55, 0.0, -0.02],
@@ -171,15 +178,44 @@ def build_spec() -> mujoco.MjSpec:
         contype=0,
         conaffinity=0,
     )
-    world.add_geom(
-        name="workspace_marker",
-        type=mujoco.mjtGeom.mjGEOM_BOX,
-        pos=list(MARKER_POS),
-        size=[0.02, 0.02, 0.02],
-        rgba=[0.85, 0.2, 0.15, 1.0],
-        contype=0,
-        conaffinity=0,
-    )
+    if pick_place:
+        # ベースは作業台に載っているので、台との接触は切る。物体と指は台に触れてよい。
+        table.contype = 1
+        table.conaffinity = 1
+        table.condim = 4
+        table.friction = [1.0, 0.005, 0.0001]
+        arm.add_exclude(bodyname1="world", bodyname2="fr3v2_link0")
+        arm.add_exclude(bodyname1="world", bodyname2="fr3v2_link1")
+        cube = world.add_body(name="cube", pos=[PICK_XY[0], PICK_XY[1], CUBE_HALF + 0.01])
+        cube.add_freejoint(name="cube_free")
+        cube.add_geom(
+            name="cube_geom",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            size=[CUBE_HALF, CUBE_HALF, CUBE_HALF],
+            mass=0.08,
+            rgba=[0.85, 0.2, 0.15, 1.0],
+            condim=4,
+            friction=[1.4, 0.02, 0.001],
+        )
+        world.add_geom(
+            name="place_pad",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            pos=[PLACE_XY[0], PLACE_XY[1], 0.001],
+            size=[0.045, 0.045, 0.001],
+            rgba=[0.25, 0.45, 0.75, 1.0],
+            contype=0,
+            conaffinity=0,
+        )
+    else:
+        world.add_geom(
+            name="workspace_marker",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            pos=list(MARKER_POS),
+            size=[0.02, 0.02, 0.02],
+            rgba=[0.85, 0.2, 0.15, 1.0],
+            contype=0,
+            conaffinity=0,
+        )
 
     world.add_camera(
         name="overview_left",
@@ -201,8 +237,8 @@ def build_spec() -> mujoco.MjSpec:
     return arm
 
 
-def build_model() -> mujoco.MjModel:
-    return build_spec().compile()
+def build_model(*, pick_place: bool = False) -> mujoco.MjModel:
+    return build_spec(pick_place=pick_place).compile()
 
 
 def apply_arm_qpos(model: mujoco.MjModel, data: mujoco.MjData, q: np.ndarray) -> None:
