@@ -5,3 +5,10 @@ peft
 pillow
 mujoco>=3.3
 numpy
+lerobot==0.7.0
+datasets>=4.8,<6
+pandas>=2,<3
+pyarrow>=21,<30
+jsonlines>=4,<5
+av>=15,<16
+num2words>=0.5.14,<0.6

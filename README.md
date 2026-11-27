@@ -188,8 +188,22 @@ python3 -m venv .venv_vlm
 
 重みは `outputs/vlm_lora/` に出ます。このマシンでは、置き場所の画素は3つの文どおりになります。把持の画素は箱の近くですが、9本とも箱を持ち上げられず、成功は 0 です。
 
+## 視覚言語行動モデルによる関節指令
+
+学習用 18 本の RGB と、左腕の関節指令だけを LeRobot の形式にします。深度、画像座標、`meta.json` の置き位置は入れません。画像は 240×320 に縮めます。SmolVLA は文を読み、視覚エンコーダは固定します。ACT は言語を使いません。シミュレーションとは別プロセスで学習します。
+
+```bash
+.venv_vlm/bin/python scripts/convert_vla_dataset.py
+.venv_vlm/bin/python scripts/train_vla.py --policy smolvla
+.venv_vlm/bin/python scripts/train_vla.py --policy act
+.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_smolvla --output outputs/vla_smolvla_rollout
+.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_act --output outputs/vla_act_rollout
+```
+
+重みと変換後のデータは `outputs/` に出ます。このマシンでは、どちらの方策も左腕を約 1.7 rad 動かし、右腕はホームから 0.03 rad 以内でした。箱は開始位置のままです。把持の成否は、この段階では見ていません。
+
 ## まだ入れていないもの
 
 - よりきついクリアランスの組み立て、パズル
-- SmolVLA と ACT の学習
+- 方策を箱が動くまで改善すること
 - タオルなどの布。Genesis 側で、単腕の布と双腕の関節動作はすでに動かしている
