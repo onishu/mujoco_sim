@@ -1,0 +1,225 @@
+"""FR3 Duo に 2F-85 を2台載せたシーン。
+
+取り付け位置は Menagerie の franka_fr3_duo（franka_description v2.9.0）から写す。
+腕のメッシュは取得済みの franka_fr3_v2。カバーと頭部のメッシュは載せていない。
+マウント原点が世界原点。+X が作業台、+Y が左腕側、+Z が上。
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import mujoco
+
+from fr3_sim.paths import FR3_XML, ROBOTIQ_XML, assets_ready
+from fr3_sim.scene import (
+    CUBE_HALF,
+    GRIPPER_OPEN,
+    HOME_Q,
+    IMAGE_HEIGHT,
+    IMAGE_WIDTH,
+    OVERVIEW_FOVY_DEG,
+    OVERVIEW_LEFT_POS,
+    OVERVIEW_RIGHT_POS,
+    OVERVIEW_TARGET,
+    WRIST_FOVY_DEG,
+    WRIST_POS,
+    WRIST_TARGET,
+    look_xyaxes,
+)
+from fr3_sim.task import START_XY
+
+# 公式モデルのマウント本体は原点から +Z に 30.814 mm。腕の位置はその本体座標系。
+MOUNT_Z = 0.030814
+LEFT_IN_MOUNT = (0.037, 0.05018, 0.05)
+RIGHT_IN_MOUNT = (0.037, -0.05018, 0.05)
+LEFT_QUAT = (0.865807, -0.436878, 0.0222879, -0.242939)
+RIGHT_QUAT = (0.865807, 0.436878, 0.0222879, 0.242939)
+
+ARMS = ("left", "right")
+ACTIVE_ARM = "left"
+CAMERA_NAMES = ("overview_left", "overview_right", "left_wrist", "right_wrist")
+
+
+def arm_joints(arm: str) -> tuple[str, ...]:
+    return tuple(f"{arm}_fr3v2_joint{i}" for i in range(1, 8))
+
+
+def gripper_actuator(arm: str) -> str:
+    return f"{arm}_robotiq_fingers_actuator"
+
+
+def pinch_site(arm: str) -> str:
+    return f"{arm}_robotiq_pinch"
+
+
+def _world_pos(local: tuple[float, float, float]) -> list[float]:
+    return [local[0], local[1], local[2] + MOUNT_Z]
+
+
+def _arm_spec() -> mujoco.MjSpec:
+    if not assets_ready():
+        raise FileNotFoundError(
+            "Menagerie のモデルがありません。先に python scripts/fetch_assets.py を実行してください。"
+        )
+    arm = mujoco.MjSpec.from_file(str(FR3_XML))
+    arm.option.impratio = 10
+    arm.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+    gripper = mujoco.MjSpec.from_file(str(ROBOTIQ_XML))
+    flange = arm.body("fr3v2_link8")
+    attachment = flange.add_site(
+        name="attachment_site",
+        pos=[0.0, 0.0, 0.0],
+        size=[0.002, 0.002, 0.002],
+        group=4,
+    )
+    arm.attach(gripper, site=attachment, prefix="robotiq_")
+    for body_a, body_b in (
+        ("fr3v2_link7", "robotiq_base"),
+        ("fr3v2_link7", "robotiq_base_mount"),
+        ("fr3v2_link6", "robotiq_base"),
+        ("fr3v2_link8", "robotiq_base"),
+    ):
+        arm.add_exclude(bodyname1=body_a, bodyname2=body_b)
+    arm.body("robotiq_base").add_camera(
+        name="wrist",
+        pos=list(WRIST_POS),
+        xyaxes=look_xyaxes(WRIST_POS, WRIST_TARGET).tolist(),
+        fovy=WRIST_FOVY_DEG,
+        resolution=[IMAGE_WIDTH, IMAGE_HEIGHT],
+    )
+    return arm
+
+
+def build_spec() -> mujoco.MjSpec:
+    spec = mujoco.MjSpec()
+    spec.option.impratio = 10
+    spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+    spec.option.timestep = 0.002
+
+    mounts = {
+        "left": (_world_pos(LEFT_IN_MOUNT), LEFT_QUAT),
+        "right": (_world_pos(RIGHT_IN_MOUNT), RIGHT_QUAT),
+    }
+    for arm, (pos, quat) in mounts.items():
+        mount = spec.worldbody.add_body(name=f"{arm}_mount", pos=pos, quat=list(quat))
+        site = mount.add_site(
+            name=f"{arm}_arm_site",
+            pos=[0.0, 0.0, 0.0],
+            size=[0.002, 0.002, 0.002],
+            group=4,
+        )
+        spec.attach(_arm_spec(), site=site, prefix=f"{arm}_")
+        spec.add_exclude(bodyname1="world", bodyname2=f"{arm}_fr3v2_link0")
+        spec.add_exclude(bodyname1="world", bodyname2=f"{arm}_fr3v2_link1")
+
+    headlight = spec.visual.headlight
+    headlight.active = 0
+    headlight.ambient[:] = [0.0, 0.0, 0.0]
+    headlight.diffuse[:] = [0.0, 0.0, 0.0]
+    headlight.specular[:] = [0.0, 0.0, 0.0]
+    spec.visual.rgba.haze[:] = [0.40, 0.44, 0.48, 1.0]
+    spec.add_texture(
+        name="sky",
+        type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
+        builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
+        rgb1=[0.55, 0.58, 0.62],
+        rgb2=[0.25, 0.28, 0.32],
+        width=512,
+        height=3072,
+    )
+
+    world = spec.worldbody
+    world.add_light(
+        name="key",
+        pos=[0.6, -0.4, 1.8],
+        dir=[0.25, 0.35, -1.0],
+        type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+        diffuse=[0.55, 0.55, 0.52],
+        ambient=[0.22, 0.22, 0.23],
+        specular=[0.04, 0.04, 0.04],
+        castshadow=0,
+    )
+    world.add_light(
+        name="fill",
+        pos=[-0.2, 0.8, 1.4],
+        dir=[-0.15, -0.45, -1.0],
+        type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+        diffuse=[0.22, 0.22, 0.24],
+        ambient=[0.0, 0.0, 0.0],
+        specular=[0.0, 0.0, 0.0],
+        castshadow=0,
+    )
+    world.add_geom(
+        name="floor",
+        type=mujoco.mjtGeom.mjGEOM_PLANE,
+        pos=[0.0, 0.0, -0.001],
+        size=[0.0, 0.0, 0.01],
+        rgba=[0.45, 0.47, 0.50, 1.0],
+        contype=0,
+        conaffinity=0,
+    )
+    world.add_geom(
+        name="table",
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        pos=[0.55, 0.0, -0.02],
+        size=[0.40, 0.45, 0.02],
+        rgba=[0.48, 0.36, 0.24, 1.0],
+        contype=1,
+        conaffinity=1,
+        condim=4,
+        friction=[1.0, 0.005, 0.0001],
+    )
+    cube = world.add_body(name="cube", pos=[START_XY[0], START_XY[1], CUBE_HALF + 0.01])
+    cube.add_freejoint(name="cube_free")
+    cube.add_geom(
+        name="cube_geom",
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        size=[CUBE_HALF, CUBE_HALF, CUBE_HALF],
+        mass=0.08,
+        rgba=[0.85, 0.2, 0.15, 1.0],
+        condim=4,
+        friction=[1.4, 0.02, 0.001],
+    )
+    world.add_camera(
+        name="overview_left",
+        pos=list(OVERVIEW_LEFT_POS),
+        xyaxes=look_xyaxes(OVERVIEW_LEFT_POS, OVERVIEW_TARGET).tolist(),
+        fovy=OVERVIEW_FOVY_DEG,
+        resolution=[IMAGE_WIDTH, IMAGE_HEIGHT],
+    )
+    world.add_camera(
+        name="overview_right",
+        pos=list(OVERVIEW_RIGHT_POS),
+        xyaxes=look_xyaxes(OVERVIEW_RIGHT_POS, OVERVIEW_TARGET).tolist(),
+        fovy=OVERVIEW_FOVY_DEG,
+        resolution=[IMAGE_WIDTH, IMAGE_HEIGHT],
+    )
+    spec.visual.global_.offwidth = IMAGE_WIDTH
+    spec.visual.global_.offheight = IMAGE_HEIGHT
+    return spec
+
+
+def build_model() -> mujoco.MjModel:
+    return build_spec().compile()
+
+
+def apply_arm_qpos(model: mujoco.MjModel, data: mujoco.MjData, arm: str, q: np.ndarray) -> None:
+    for name, value in zip(arm_joints(arm), q, strict=True):
+        joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+        data.qpos[model.jnt_qposadr[joint_id]] = value
+
+
+def set_arm_ctrl(
+    model: mujoco.MjModel, data: mujoco.MjData, arm: str, q: np.ndarray, gripper: float
+) -> None:
+    for name, value in zip(arm_joints(arm), q, strict=True):
+        actuator_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+        data.ctrl[actuator_id] = value
+    gripper_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, gripper_actuator(arm))
+    data.ctrl[gripper_id] = gripper
+
+
+def park_home(model: mujoco.MjModel, data: mujoco.MjData) -> None:
+    for arm in ARMS:
+        apply_arm_qpos(model, data, arm, HOME_Q)
+        set_arm_ctrl(model, data, arm, HOME_Q, GRIPPER_OPEN)

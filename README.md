@@ -1,8 +1,8 @@
 # mujoco_sim
 
-Franka Research 3（単腕）を MuJoCo 上で動かすための環境です。実機へ載せる前の、剛体タスク用のシミュレータです。
+Franka Research 3 を MuJoCo 上で動かすための環境です。実機へ載せる前の、剛体タスク用のシミュレータです。
 
-いまできることは、Robotiq 2F-85 を付けた FR3 を位置制御で動かし、左右の俯瞰カメラと手首カメラの映像を保存することです。言語指示、把持、双腕、布はまだ入れていません。方針の詳細は [docs/decisions.md](docs/decisions.md) にあります。
+単腕では、Robotiq 2F-85 を付けた FR3 が立方体の把持、コンベア、ペグインホールを行います。双腕では左腕だけが立方体を運び、右腕はホームに置きます。方針は [docs/decisions.md](docs/decisions.md)、VLM と VLA で揃える条件は [docs/pick_place_experiment.md](docs/pick_place_experiment.md) にあります。
 
 ## 環境構築
 
@@ -136,9 +136,22 @@ python scripts/peg_in_hole.py
 
 描画は、白い腕が飛ばない設定にしています。カメラ追従のヘッドライトは切り、定向光を2灯だけ使います。背景は白ではなくグレーのグラデーションです。影を有効にすると白い外装に黒い粒が出るため、影は切って、2灯の明暗で形を出しています。
 
+## 双腕の pick and place
+
+FR3 を2本、公式の Duo マウント位置に置きます。数値は `fr3_sim/duo.py` です。カバーと頭部のメッシュは載せていません。左腕が赤い立方体を掴んで置き、右腕はホームの関節のままです。置き位置の印は出さず、文で指定します。
+
+```bash
+python scripts/duo_pick_place.py
+python scripts/duo_pick_place.py --sentence "赤い箱を左へ置いて"
+```
+
+映像は `outputs/duo_pick_place/` に出ます。持ち上げが 5 cm 未満、置き位置の水平誤差が 6 cm を超える、または右腕がホームから 0.35 rad 以上離れると異常終了します。
+
+このマシンでは、左腕が立方体を約 10 cm 持ち上げ、3つの文すべてで置き位置のずれは 1 cm 未満です。右腕のずれは約 0.03 rad です。肩が傾いているため、接触中に逆運動学を1歩ずつ解くと腕が持ち上がりません。関節角は接触の前に解いて再生しています。
+
 ## まだ入れていないもの
 
 - よりきついクリアランスの組み立て、パズル
-- 言語指示と方策学習
-- FR3 Duo
-- タオルなどの布。Genesis 側は、この単腕の動作が通ったあとで同じロボット構成に揃えて作る
+- VLM と VLA の学習。比べる条件は [docs/pick_place_experiment.md](docs/pick_place_experiment.md)
+- Genesis 側の双腕
+- タオルなどの布。Genesis 側で、単腕の布はすでに動かしている

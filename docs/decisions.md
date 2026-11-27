@@ -43,6 +43,6 @@ VLM と VLA の比較は [pick_place_experiment.md](pick_place_experiment.md) �
 
 ## あとまわし
 
-- FR3 Duo のシーン。契約の取り付け位置で、左腕だけが立方体を運び、右腕はホームに置く。
+- VLM と VLA の学習。シミュレーションと学習は GPU を同時に使わない。
 - よりきついクリアランスの組み立て、パズル。
-- タオルなどの布。Genesis 側（`genesis_siim`）は、この MuJoCo 環境で腕が動いてから作る。ロボット構成は同じ FR3 + 2F-85 + 3カメラに揃える。
+- Genesis 側の双腕。布は Genesis 側の単腕で、落とす・掴む・半分に折るところまで通している。
