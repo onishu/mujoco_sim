@@ -1,6 +1,7 @@
 # PyTorch と torchvision は先に CUDA 12.6 のホイールを入れる。このファイルには含めない。
 transformers>=4.51
 accelerate
+peft
 pillow
 mujoco>=3.3
 numpy

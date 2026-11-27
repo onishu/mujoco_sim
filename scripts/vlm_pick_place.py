@@ -30,6 +30,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset", type=Path, default=ROOT / "outputs" / "dataset")
     parser.add_argument("--output", type=Path, default=ROOT / "outputs" / "vlm_pick_place")
     parser.add_argument("--limit", type=int, default=0, help="0 なら評価用を全部")
+    parser.add_argument("--adapter", type=Path, default=None, help="追加学習した LoRA")
     return parser.parse_args()
 
 
@@ -42,7 +43,7 @@ def main() -> None:
         raise SystemExit(f"評価用のログがありません: {args.dataset}")
 
     args.output.mkdir(parents=True, exist_ok=True)
-    predictions = _predict(episodes)
+    predictions = _predict(episodes, args.adapter)
     (args.output / "predictions.json").write_text(
         json.dumps(predictions, ensure_ascii=False, indent=2) + "\n"
     )
@@ -73,7 +74,7 @@ def _val_episodes(dataset: Path) -> list[Path]:
     return found
 
 
-def _predict(episodes: list[Path]) -> list[dict]:
+def _predict(episodes: list[Path], adapter: Path | None) -> list[dict]:
     import torch
     from PIL import Image
     from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
@@ -84,6 +85,10 @@ def _predict(episodes: list[Path]) -> list[dict]:
         torch_dtype=torch.bfloat16,
         device_map="auto",
     )
+    if adapter is not None:
+        from peft import PeftModel
+
+        model = PeftModel.from_pretrained(model, adapter)
     model.eval()
     predicted = []
     for episode in episodes:
