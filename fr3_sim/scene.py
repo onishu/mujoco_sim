@@ -58,6 +58,12 @@ PICK_XY = (0.50, 0.00)
 PLACE_XY = (0.68, 0.00)
 TABLE_TOP_Z = 0.0
 
+# ベルトはロボット正面を +Y に流れる。腕は掴み位置の上で待ち、物体が来てから降りる。
+BELT_SPEED = 0.025
+BELT_START_Y = -0.20
+BELT_HALF_WIDTH = 0.07
+BELT_TICK_COUNT = 5
+
 
 def look_xyaxes(pos, target, world_up=(0.0, 0.0, 1.0)) -> np.ndarray:
     """MuJoCo カメラの xyaxes。カメラは自分の -Z 方向を見る。"""
@@ -81,7 +87,7 @@ def look_xyaxes(pos, target, world_up=(0.0, 0.0, 1.0)) -> np.ndarray:
     return np.concatenate([cam_x, cam_y])
 
 
-def build_spec(*, pick_place: bool = False) -> mujoco.MjSpec:
+def build_spec(*, pick_place: bool = False, conveyor: bool = False) -> mujoco.MjSpec:
     if not assets_ready():
         raise FileNotFoundError(
             "Menagerie のモデルがありません。先に python scripts/fetch_assets.py を実行してください。"
@@ -178,7 +184,7 @@ def build_spec(*, pick_place: bool = False) -> mujoco.MjSpec:
         contype=0,
         conaffinity=0,
     )
-    if pick_place:
+    if pick_place or conveyor:
         # ベースは作業台に載っているので、台との接触は切る。物体と指は台に触れてよい。
         table.contype = 1
         table.conaffinity = 1
@@ -186,7 +192,8 @@ def build_spec(*, pick_place: bool = False) -> mujoco.MjSpec:
         table.friction = [1.0, 0.005, 0.0001]
         arm.add_exclude(bodyname1="world", bodyname2="fr3v2_link0")
         arm.add_exclude(bodyname1="world", bodyname2="fr3v2_link1")
-        cube = world.add_body(name="cube", pos=[PICK_XY[0], PICK_XY[1], CUBE_HALF + 0.01])
+        start_y = BELT_START_Y if conveyor else PICK_XY[1]
+        cube = world.add_body(name="cube", pos=[PICK_XY[0], start_y, CUBE_HALF + 0.01])
         cube.add_freejoint(name="cube_free")
         cube.add_geom(
             name="cube_geom",
@@ -206,6 +213,31 @@ def build_spec(*, pick_place: bool = False) -> mujoco.MjSpec:
             contype=0,
             conaffinity=0,
         )
+        if conveyor:
+            world.add_geom(
+                name="belt_lane",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[PICK_XY[0], 0.0, 0.002],
+                size=[BELT_HALF_WIDTH, 0.36, 0.001],
+                rgba=[0.22, 0.22, 0.24, 1.0],
+                contype=0,
+                conaffinity=0,
+            )
+            span = 0.72
+            for index in range(BELT_TICK_COUNT):
+                tick = world.add_body(
+                    name=f"belt_tick_{index}",
+                    pos=[PICK_XY[0], -0.30 + index * span / BELT_TICK_COUNT, 0.004],
+                    mocap=True,
+                )
+                tick.add_geom(
+                    name=f"belt_tick_geom_{index}",
+                    type=mujoco.mjtGeom.mjGEOM_BOX,
+                    size=[BELT_HALF_WIDTH * 0.7, 0.008, 0.001],
+                    rgba=[0.75, 0.75, 0.72, 1.0],
+                    contype=0,
+                    conaffinity=0,
+                )
     else:
         world.add_geom(
             name="workspace_marker",
@@ -237,8 +269,8 @@ def build_spec(*, pick_place: bool = False) -> mujoco.MjSpec:
     return arm
 
 
-def build_model(*, pick_place: bool = False) -> mujoco.MjModel:
-    return build_spec(pick_place=pick_place).compile()
+def build_model(*, pick_place: bool = False, conveyor: bool = False) -> mujoco.MjModel:
+    return build_spec(pick_place=pick_place, conveyor=conveyor).compile()
 
 
 def apply_arm_qpos(model: mujoco.MjModel, data: mujoco.MjData, q: np.ndarray) -> None:
