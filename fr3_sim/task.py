@@ -23,5 +23,5 @@ VAL_START_X = 0.58
 LIFT_MIN = 0.05
 PLACE_MAX_ERROR = 0.06
 
-# 最初の比較でモデルへ入れるカメラ。右腕の手首は記録だけ。
-MODEL_CAMERAS = ("overview_left", "overview_right", "left_wrist")
+# 頭と両手首。正面カメラは確認用で、学習には入れない。
+MODEL_CAMERAS = ("head", "left_wrist", "right_wrist")

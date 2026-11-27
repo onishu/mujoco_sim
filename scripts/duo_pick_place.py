@@ -35,7 +35,7 @@ def main() -> None:
 
     from fr3_sim.duo import (
         ACTIVE_ARM,
-        CAMERA_NAMES,
+        RECORD_CAMERAS,
         arm_joints,
         build_model,
         park_home,
@@ -87,7 +87,7 @@ def main() -> None:
     # 傾いた肩だと、接触中の逆運動学は1歩が小さく、位置制御が持ち上げを追えない。
     # 接触の前に関節角を解いて、その目標を再生する。
     plan = _solve(mujoco, model, data, site_id, dofs, limits, joints, waypoints)
-    frames: dict[str, list] = {name: [] for name in CAMERA_NAMES}
+    frames: dict[str, list] = {name: [] for name in RECORD_CAMERAS}
     renderer = None
     if not args.viewer and not args.no_video:
         renderer = mujoco.Renderer(model, height=IMAGE_HEIGHT, width=IMAGE_WIDTH)
@@ -114,7 +114,7 @@ def main() -> None:
             right_error = max(right_error, float(np.linalg.norm(arm_qpos_right() - HOME_Q)))
             mujoco.mj_step(model, data)
             if renderer is not None and step_index % frame_interval == 0:
-                for camera in CAMERA_NAMES:
+                for camera in RECORD_CAMERAS:
                     renderer.update_scene(data, camera=camera)
                     frames[camera].append(renderer.render().copy())
             step_index += 1

@@ -114,7 +114,7 @@ def _run_episode(
 ) -> None:
     import numpy as np
 
-    from fr3_sim.duo import ACTIVE_ARM, CAMERA_NAMES, reset_episode, set_arm_ctrl
+    from fr3_sim.duo import ACTIVE_ARM, SENSOR_CAMERAS, reset_episode, set_arm_ctrl
     from fr3_sim.ik import arm_qpos, pinch_command
     from fr3_sim.project import image_point
     from fr3_sim.scene import CUBE_HALF, GRIPPER_OPEN, HOME_Q
@@ -142,7 +142,7 @@ def _run_episode(
     )
     plan = _solve(mujoco, model, data, site_id, dofs, limits, joints, waypoints)
 
-    for camera in CAMERA_NAMES:
+    for camera in SENSOR_CAMERAS:
         (episode / "images" / camera).mkdir(parents=True, exist_ok=True)
     rows = []
     q_prev = arm_qpos(model, data, joints)
@@ -170,7 +170,7 @@ def _run_episode(
                         row[f"{camera}_{label}_u"] = "" if pix is None else round(pix[0], 5)
                         row[f"{camera}_{label}_v"] = "" if pix is None else round(pix[1], 5)
                 rows.append(row)
-                for camera in CAMERA_NAMES:
+                for camera in SENSOR_CAMERAS:
                     renderer.update_scene(data, camera=camera)
                     image = renderer.render()
                     imageio.imwrite(episode / "images" / camera / f"{frame_index:04d}.jpg", image, quality=80)
@@ -202,7 +202,7 @@ def _run_episode(
         "split": "val" if abs(float(start[0]) - VAL_START_X) < 1e-6 else "train",
         "fps": fps,
         "model_cameras": list(MODEL_CAMERAS),
-        "recorded_cameras": list(CAMERA_NAMES),
+        "recorded_cameras": list(SENSOR_CAMERAS),
         "lift_height": round(lift_height, 4),
         "place_error": round(place_error, 4),
         "frames": frame_index,

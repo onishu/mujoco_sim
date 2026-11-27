@@ -17,10 +17,6 @@ from fr3_sim.scene import (
     HOME_Q,
     IMAGE_HEIGHT,
     IMAGE_WIDTH,
-    OVERVIEW_FOVY_DEG,
-    OVERVIEW_LEFT_POS,
-    OVERVIEW_RIGHT_POS,
-    OVERVIEW_TARGET,
     WRIST_FOVY_DEG,
     WRIST_POS,
     WRIST_TARGET,
@@ -37,7 +33,20 @@ RIGHT_QUAT = (0.865807, 0.436878, 0.0222879, 0.242939)
 
 ARMS = ("left", "right")
 ACTIVE_ARM = "left"
-CAMERA_NAMES = ("overview_left", "overview_right", "left_wrist", "right_wrist")
+
+# 公式モデルの head_camera サイト。マウント本体の上、head_link からさらにこの位置。
+# サイトの +X がレンズ前方、+Z が上。MuJoCo のカメラは -Z を見るので、軸を合わせて置く。
+HEAD_IN_MOUNT = (0.0424638, -0.014113, 0.167 + 0.223526)
+HEAD_SITE_QUAT = (0.93667, 0.0, 0.350214, 0.0)
+# ZED Mini の垂直画角。データシートの最大値。
+HEAD_FOVY_DEG = 57.0
+# 学習には入れない。ロボットの正面（作業台の向こう）から見た確認用。
+FRONT_POS = (2.20, 0.0, 1.20)
+FRONT_TARGET = (0.40, 0.0, 0.45)
+FRONT_FOVY_DEG = 55.0
+
+SENSOR_CAMERAS = ("head", "left_wrist", "right_wrist")
+RECORD_CAMERAS = SENSOR_CAMERAS + ("front",)
 
 
 def arm_joints(arm: str) -> tuple[str, ...]:
@@ -54,6 +63,25 @@ def pinch_site(arm: str) -> str:
 
 def _world_pos(local: tuple[float, float, float]) -> list[float]:
     return [local[0], local[1], local[2] + MOUNT_Z]
+
+
+def _head_xyaxes() -> np.ndarray:
+    """頭部サイトの +X を視線、+Z を画像の上にする。"""
+    w, x, y, z = HEAD_SITE_QUAT
+    site = np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+    forward = site[:, 0]
+    up = site[:, 2]
+    cam_z = -forward
+    cam_y = up - cam_z * float(np.dot(up, cam_z))
+    cam_y = cam_y / np.linalg.norm(cam_y)
+    cam_x = np.cross(cam_y, cam_z)
+    return np.concatenate([cam_x, cam_y])
 
 
 def _arm_spec() -> mujoco.MjSpec:
@@ -180,18 +208,19 @@ def build_spec() -> mujoco.MjSpec:
         condim=4,
         friction=[1.4, 0.02, 0.001],
     )
+    head_pos = _world_pos(HEAD_IN_MOUNT)
     world.add_camera(
-        name="overview_left",
-        pos=list(OVERVIEW_LEFT_POS),
-        xyaxes=look_xyaxes(OVERVIEW_LEFT_POS, OVERVIEW_TARGET).tolist(),
-        fovy=OVERVIEW_FOVY_DEG,
+        name="head",
+        pos=head_pos,
+        xyaxes=_head_xyaxes().tolist(),
+        fovy=HEAD_FOVY_DEG,
         resolution=[IMAGE_WIDTH, IMAGE_HEIGHT],
     )
     world.add_camera(
-        name="overview_right",
-        pos=list(OVERVIEW_RIGHT_POS),
-        xyaxes=look_xyaxes(OVERVIEW_RIGHT_POS, OVERVIEW_TARGET).tolist(),
-        fovy=OVERVIEW_FOVY_DEG,
+        name="front",
+        pos=list(FRONT_POS),
+        xyaxes=look_xyaxes(FRONT_POS, FRONT_TARGET).tolist(),
+        fovy=FRONT_FOVY_DEG,
         resolution=[IMAGE_WIDTH, IMAGE_HEIGHT],
     )
     spec.visual.global_.offwidth = IMAGE_WIDTH
