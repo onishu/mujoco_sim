@@ -161,8 +161,26 @@ python scripts/collect_pick_place.py
 
 このマシンでは 27 本すべて成功し、持ち上げは 10 cm 以上、置き位置のずれは最大 1.4 cm です。うち 9 本が評価用です。
 
+## 視覚言語モデルによる指示
+
+学習はしません。Qwen2.5-VL-3B-Instruct が、評価用 9 本の最初の画像を見て、頭の画像の画素で箱の矩形と置き点を返します。画素は正規化してから、落ち着いた立方体の中心高さへ落とします。腕は既存の逆運動学でその点を追います。シミュレーションとモデルは GPU を同時に使いません。
+
+モデル用の仮想環境はシミュレーション用とは別にします。PyTorch は CUDA 12.6 のホイールです。
+
+```bash
+python3 -m venv .venv_vlm
+.venv_vlm/bin/pip install -U pip
+.venv_vlm/bin/pip install torch==2.9.1+cu126 torchvision==0.24.1+cu126 --index-url https://download.pytorch.org/whl/cu126
+.venv_vlm/bin/pip install -r requirements-vlm.txt
+.venv_vlm/bin/python scripts/vlm_pick_place.py
+```
+
+`.venv_vlm/` は git の対象外です。結果は `outputs/vlm_pick_place/` に出ます。
+
+このマシンでは、頭と両手首を渡すと 9 本とも箱を掴めず、成功は 0 です。頭の画像だけにすると 9 本とも約 10 cm 以上持ち上げますが、文が変わっても置き点がほとんど動かず、置き位置のずれは 7.7 cm から 31 cm です。成功条件の 6 cm には届かず、成功は 0 です。
+
 ## まだ入れていないもの
 
 - よりきついクリアランスの組み立て、パズル
-- VLM の推論と、SmolVLA・ACT の学習
+- 指示だけでは届かなかった視覚言語モデルの追加学習と、SmolVLA・ACT の学習
 - タオルなどの布。Genesis 側で、単腕の布と双腕の関節動作はすでに動かしている

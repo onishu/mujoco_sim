@@ -27,3 +27,35 @@ def image_point(model: mujoco.MjModel, data: mujoco.MjData, camera: str, point: 
     if not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
         return None
     return float(u), float(v)
+
+
+def plane_point(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    camera: str,
+    uv: tuple[float, float],
+    z: float,
+):
+    """正規化座標の視線を、高さ z の水平面と交わらせる。交点がカメラの後ろなら None。"""
+    cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, camera)
+    fovy = np.deg2rad(float(model.cam_fovy[cam_id]))
+    fy = (IMAGE_HEIGHT / 2.0) / np.tan(fovy / 2.0)
+    fx = fy * (IMAGE_WIDTH / IMAGE_HEIGHT)
+    u, v = uv
+    local = np.array(
+        [
+            (u * IMAGE_WIDTH - IMAGE_WIDTH / 2.0) / fx,
+            (IMAGE_HEIGHT / 2.0 - v * IMAGE_HEIGHT) / fy,
+            -1.0,
+        ]
+    )
+    rotation = data.cam_xmat[cam_id].reshape(3, 3)
+    direction = rotation @ local
+    direction = direction / np.linalg.norm(direction)
+    if abs(float(direction[2])) < 1e-6:
+        return None
+    origin = data.cam_xpos[cam_id]
+    travel = (z - float(origin[2])) / float(direction[2])
+    if travel <= 0.0:
+        return None
+    return origin + travel * direction
