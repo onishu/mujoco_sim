@@ -203,6 +203,19 @@ def build_model() -> mujoco.MjModel:
     return build_spec().compile()
 
 
+def reset_episode(model: mujoco.MjModel, data: mujoco.MjData, start_xy: tuple[float, float]) -> None:
+    """データと立方体の位置を戻す。モデルは作り直さない。"""
+    mujoco.mj_resetData(model, data)
+    park_home(model, data)
+    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "cube_free")
+    qadr = int(model.jnt_qposadr[joint_id])
+    data.qpos[qadr : qadr + 3] = [start_xy[0], start_xy[1], CUBE_HALF + 0.01]
+    data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+    vadr = int(model.jnt_dofadr[joint_id])
+    data.qvel[vadr : vadr + 6] = 0.0
+    mujoco.mj_forward(model, data)
+
+
 def apply_arm_qpos(model: mujoco.MjModel, data: mujoco.MjData, arm: str, q: np.ndarray) -> None:
     for name, value in zip(arm_joints(arm), q, strict=True):
         joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)

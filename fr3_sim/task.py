@@ -17,6 +17,8 @@ CANONICAL_SENTENCE = "赤い箱を奥へ置いて"
 START_XS = (0.46, 0.52, 0.58)
 START_YS = (-0.08, 0.00, 0.08)
 MIN_SEPARATION = 0.08
+# 評価は時刻ではなく開始位置で分ける。x = 0.58 は学習に使わない。
+VAL_START_X = 0.58
 
 LIFT_MIN = 0.05
 PLACE_MAX_ERROR = 0.06
