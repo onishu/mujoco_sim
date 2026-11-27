@@ -7,17 +7,29 @@ import numpy as np
 from fr3_sim.duo import DEPTH_RANGE_M
 
 
-def render_depth(renderer, data, camera: str) -> np.ndarray:
-    """範囲外と非数は 0。0 は無効。"""
-    renderer.update_scene(data, camera=camera)
-    renderer.enable_depth_rendering()
-    try:
-        depth = np.array(renderer.render(), dtype=np.float32, copy=True)
-    finally:
-        renderer.disable_depth_rendering()
+def _mask(depth: np.ndarray, camera: str) -> np.ndarray:
     near, far = DEPTH_RANGE_M[camera]
     invalid = ~np.isfinite(depth) | (depth < near) | (depth > far)
+    depth = np.array(depth, dtype=np.float32, copy=True)
     depth[invalid] = 0.0
+    return depth
+
+
+def render_color_and_depth(renderer, data, camera: str):
+    """同じ視点の RGB と深度。深度の 0 は無効。"""
+    renderer.update_scene(data, camera=camera)
+    color = np.array(renderer.render(), copy=True)
+    renderer.enable_depth_rendering()
+    try:
+        depth = renderer.render()
+    finally:
+        renderer.disable_depth_rendering()
+    return color, _mask(depth, camera)
+
+
+def render_depth(renderer, data, camera: str) -> np.ndarray:
+    """範囲外と非数は 0。0 は無効。"""
+    _, depth = render_color_and_depth(renderer, data, camera)
     return depth
 
 

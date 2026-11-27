@@ -2,6 +2,7 @@
 """言語つき pick and place を実行し、VLM と VLA が同じログを読める形で残す。
 
 画像は 20 fps。関節は再生している指令。把持点と置き点は、各カメラの正規化座標。
+センサ3台は RGB に加え、同じ画素の深度をミリメートルの 16bit PNG で残す。0 は無効。
 物体の位置そのものは学習用の列に入れない。評価用の開始位置は meta.json の split で分かる。
 """
 
@@ -114,6 +115,7 @@ def _run_episode(
 ) -> None:
     import numpy as np
 
+    from fr3_sim.depth import render_color_and_depth
     from fr3_sim.duo import ACTIVE_ARM, SENSOR_CAMERAS, reset_episode, set_arm_ctrl
     from fr3_sim.ik import arm_qpos, pinch_command
     from fr3_sim.project import image_point
@@ -144,6 +146,7 @@ def _run_episode(
 
     for camera in SENSOR_CAMERAS:
         (episode / "images" / camera).mkdir(parents=True, exist_ok=True)
+        (episode / "depth" / camera).mkdir(parents=True, exist_ok=True)
     rows = []
     q_prev = arm_qpos(model, data, joints)
     step_index = 0
@@ -171,9 +174,12 @@ def _run_episode(
                         row[f"{camera}_{label}_v"] = "" if pix is None else round(pix[1], 5)
                 rows.append(row)
                 for camera in SENSOR_CAMERAS:
-                    renderer.update_scene(data, camera=camera)
-                    image = renderer.render()
-                    imageio.imwrite(episode / "images" / camera / f"{frame_index:04d}.jpg", image, quality=80)
+                    color, depth = render_color_and_depth(renderer, data, camera)
+                    imageio.imwrite(
+                        episode / "images" / camera / f"{frame_index:04d}.jpg", color, quality=80
+                    )
+                    millimeters = np.clip(np.round(depth * 1000.0), 0, 65535).astype(np.uint16)
+                    imageio.imwrite(episode / "depth" / camera / f"{frame_index:04d}.png", millimeters)
                 frame_index += 1
             step_index += 1
         q_prev = q_goal
@@ -203,6 +209,9 @@ def _run_episode(
         "fps": fps,
         "model_cameras": list(MODEL_CAMERAS),
         "recorded_cameras": list(SENSOR_CAMERAS),
+        "depth_cameras": list(SENSOR_CAMERAS),
+        "depth_unit": "millimeter",
+        "depth_invalid": 0,
         "lift_height": round(lift_height, 4),
         "place_error": round(place_error, 4),
         "frames": frame_index,
