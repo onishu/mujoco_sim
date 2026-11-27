@@ -59,3 +59,29 @@ def plane_point(
     if travel <= 0.0:
         return None
     return origin + travel * direction
+
+
+def depth_point(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    camera: str,
+    uv: tuple[float, float],
+    depth: float,
+):
+    """正規化座標と視線方向の距離から世界座標を戻す。距離が無効なら None。"""
+    if depth is None or not np.isfinite(depth) or depth <= 0.0:
+        return None
+    cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, camera)
+    fovy = np.deg2rad(float(model.cam_fovy[cam_id]))
+    fy = (IMAGE_HEIGHT / 2.0) / np.tan(fovy / 2.0)
+    fx = fy * (IMAGE_WIDTH / IMAGE_HEIGHT)
+    u, v = uv
+    local = np.array(
+        [
+            (u * IMAGE_WIDTH - IMAGE_WIDTH / 2.0) / fx * depth,
+            (IMAGE_HEIGHT / 2.0 - v * IMAGE_HEIGHT) / fy * depth,
+            -depth,
+        ]
+    )
+    rotation = data.cam_xmat[cam_id].reshape(3, 3)
+    return data.cam_xpos[cam_id] + rotation @ local

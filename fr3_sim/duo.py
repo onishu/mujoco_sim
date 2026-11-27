@@ -47,6 +47,12 @@ FRONT_FOVY_DEG = 55.0
 
 SENSOR_CAMERAS = ("head", "left_wrist", "right_wrist")
 RECORD_CAMERAS = SENSOR_CAMERAS + ("front",)
+# 視線方向の距離。範囲外は測れない。頭は ZED Mini、手首は D405。
+DEPTH_RANGE_M = {
+    "head": (0.10, 15.0),
+    "left_wrist": (0.07, 0.50),
+    "right_wrist": (0.07, 0.50),
+}
 
 
 def arm_joints(arm: str) -> tuple[str, ...]:
