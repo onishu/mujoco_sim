@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""評価用の画像を視覚言語モデルに見せ、読み取った点へ腕を動かす。
+"""評価用の画像を視覚言語モデルに見せ、文に書かれた画素へ腕を動かす。
 
-学習はしない。モデルは頭の画像の画素で、箱の矩形と置き点を返す。
-正規化してから、立方体の中心高さの水平面に落とす。正面カメラは渡さない。
-頭と両手首を渡す条件と、頭だけの条件を両方残す。
+学習はしない。モデルは頭・両手首の RGB を見て、頭の画像の画素を文で返す。
+その画素の頭の深度で位置を決め、既存の逆運動学で掴んで置く。正面カメラは渡さない。
 """
 
 from __future__ import annotations
@@ -54,17 +53,14 @@ def main() -> None:
     (args.output / "results.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=2) + "\n"
     )
-    for cameras in ("all", "head"):
-        group = [item for item in results if item["cameras"] == cameras]
-        succeeded = sum(1 for item in group if item["ok"])
-        label = "頭と両手首" if cameras == "all" else "頭だけ"
-        print(f"{label}: 成功 {succeeded} / {len(group)}")
-        for item in group:
-            mark = "ok" if item["ok"] else "ng"
-            print(
-                f"  {item['episode']} {mark} {item['sentence']} "
-                f"持ち上げ {item['lift_height']} m  誤差 {item['place_error']} m"
-            )
+    succeeded = sum(1 for item in results if item["ok"])
+    print(f"成功 {succeeded} / {len(results)}")
+    for item in results:
+        mark = "ok" if item["ok"] else "ng"
+        print(
+            f"{item['episode']} {mark} {item['sentence']} "
+            f"持ち上げ {item['lift_height']} m  誤差 {item['place_error']} m"
+        )
     print(f"記録: {args.output}")
 
 
@@ -92,59 +88,38 @@ def _predict(episodes: list[Path]) -> list[dict]:
     predicted = []
     for episode in episodes:
         meta = json.loads((episode / "meta.json").read_text())
-        images = {
-            name: Image.open(episode / "images" / name / "0000.jpg").convert("RGB")
+        images = [
+            Image.open(episode / "images" / name / "0000.jpg").convert("RGB")
             for name in meta["model_cameras"]
-        }
-        for cameras in ("all", "head"):
-            chosen = [images["head"]] if cameras == "head" else [images[name] for name in meta["model_cameras"]]
-            grasp_raw = _ask(processor, model, chosen, _grasp_prompt(cameras))
-            place_raw = _ask(processor, model, chosen, _place_prompt(cameras, meta["sentence"]))
-            grasp_uv = _bbox_center(grasp_raw)
-            place_uv = _point(place_raw)
-            head_uv = None
-            if grasp_uv is not None and place_uv is not None:
-                head_uv = [grasp_uv[0], grasp_uv[1], place_uv[0], place_uv[1]]
-            predicted.append(
-                {
-                    "episode": episode.name,
-                    "cameras": cameras,
-                    "sentence": meta["sentence"],
-                    "start_xy": meta["start_xy"],
-                    "place_xy": meta["place_xy"],
-                    "grasp_raw": grasp_raw,
-                    "place_raw": place_raw,
-                    "head_uv": head_uv,
-                }
-            )
-            print(f"{episode.name} {cameras} {meta['sentence']}")
-            print(grasp_raw.strip())
-            print(place_raw.strip())
-        for image in images.values():
+        ]
+        text = _ask(processor, model, images, _prompt(meta["sentence"]))
+        pixels = _parse_pixels(text)
+        predicted.append(
+            {
+                "episode": episode.name,
+                "depth": str(episode / "depth" / HEAD / "0000.png"),
+                "sentence": meta["sentence"],
+                "start_xy": meta["start_xy"],
+                "place_xy": meta["place_xy"],
+                "raw": text,
+                "pixels": None if pixels is None else [pixels[0], pixels[1], pixels[2], pixels[3]],
+            }
+        )
+        print(f"{episode.name} {meta['sentence']}")
+        print(text.strip())
+        for image in images:
             image.close()
     return predicted
 
 
-def _grasp_prompt(cameras: str) -> str:
-    where = "This is the head camera." if cameras == "head" else (
-        "Image 1 is the head camera. Image 2 is the left wrist and image 3 is the right wrist."
-    )
+def _prompt(sentence: str) -> str:
     return (
-        f"{where} Locate the red cube in the head image only. "
-        'Return only JSON {"bbox_2d": [x1, y1, x2, y2]} in pixels of the head image.'
-    )
-
-
-def _place_prompt(cameras: str, sentence: str) -> str:
-    where = "This is the head camera, 640 by 480." if cameras == "head" else (
-        "Image 1 is the head camera, 640 by 480. Image 2 is the left wrist and image 3 is the right wrist."
-    )
-    return (
-        f"{where} The instruction is 「{sentence}」. "
-        "奥 means farther from the camera, toward the top of the table in the head image. "
-        "左 means the left side of the head image. 右 means the right side of the head image. "
-        "Point to the empty table location where the red cube should be placed. Do not point at the cube. "
-        'Return only JSON {"point_2d": [x, y]} in pixels of the head image.'
+        "1枚目は頭のカメラ、2枚目は左手首、3枚目は右手首です。"
+        "座標は1枚目の画素です。左上が原点で、右と下が増える向きです。"
+        f"指示は「{sentence}」です。"
+        "赤い箱がある画素と、指示を完了するために箱を置く画素を、次の形の1文で答えてください。"
+        "箱は (整数, 整数) にあり、置き場所は (整数, 整数) です。"
+        "奥は頭の画像の上側、左は左側、右は右側です。置き場所は箱とは別の、空いている台です。"
     )
 
 
@@ -168,50 +143,14 @@ def _ask(processor, model, images, prompt: str) -> str:
     return processor.batch_decode(trimmed, skip_special_tokens=True)[0]
 
 
-def _load_json(text: str):
-    match = re.search(r"\{.*\}", text, re.S)
-    if match is None:
+def _parse_pixels(text: str):
+    pairs = re.findall(r"\(\s*(\d+(?:\.\d+)?)\s*[,，]\s*(\d+(?:\.\d+)?)\s*\)", text)
+    if len(pairs) < 2:
         return None
-    try:
-        return json.loads(match.group(0))
-    except json.JSONDecodeError:
+    coords = [float(value) for pair in pairs[:2] for value in pair]
+    if any(value < 0.0 or value > (IMAGE_WIDTH if index % 2 == 0 else IMAGE_HEIGHT) for index, value in enumerate(coords)):
         return None
-
-
-def _inside(x: float, y: float) -> bool:
-    return 0.0 <= x <= IMAGE_WIDTH and 0.0 <= y <= IMAGE_HEIGHT
-
-
-def _bbox_center(text: str):
-    blob = _load_json(text)
-    if isinstance(blob, list):
-        blob = next((item for item in blob if isinstance(item, dict) and "bbox_2d" in item), None)
-    if not isinstance(blob, dict) or "bbox_2d" not in blob:
-        return None
-    box = blob["bbox_2d"]
-    if not isinstance(box, list) or len(box) != 4:
-        return None
-    x1, y1, x2, y2 = (float(value) for value in box)
-    center_x = (x1 + x2) / 2.0
-    center_y = (y1 + y2) / 2.0
-    if not _inside(center_x, center_y):
-        return None
-    return center_x / IMAGE_WIDTH, center_y / IMAGE_HEIGHT
-
-
-def _point(text: str):
-    blob = _load_json(text)
-    if isinstance(blob, list):
-        blob = next((item for item in blob if isinstance(item, dict) and "point_2d" in item), None)
-    if not isinstance(blob, dict) or "point_2d" not in blob:
-        return None
-    point = blob["point_2d"]
-    if not isinstance(point, list) or len(point) != 2:
-        return None
-    x, y = float(point[0]), float(point[1])
-    if not _inside(x, y):
-        return None
-    return x / IMAGE_WIDTH, y / IMAGE_HEIGHT
+    return coords
 
 
 def _release_model() -> None:
@@ -225,31 +164,87 @@ def _release_model() -> None:
 def _execute(item: dict) -> dict:
     import numpy as np
     import mujoco
+    from PIL import Image
 
-    from collect_pick_place import _solve
-    from fr3_sim.duo import ACTIVE_ARM, arm_joints, build_model, pinch_site, reset_episode, set_arm_ctrl
-    from fr3_sim.ik import arm_dof_indices, arm_qpos, joint_limits
-    from fr3_sim.project import plane_point
-    from fr3_sim.scene import CUBE_HALF, GRIPPER_OPEN, HOME_Q
-    from fr3_sim.task import LIFT_MIN, PLACE_MAX_ERROR
+    from fr3_sim.depth import sample_depth
+    from fr3_sim.duo import build_model
+    from fr3_sim.scene import CUBE_HALF
+    from fr3_sim.task import LIFT_MIN
 
     result = {
         "episode": item["episode"],
-        "cameras": item["cameras"],
         "sentence": item["sentence"],
         "ok": False,
         "lift_height": None,
         "place_error": None,
         "reason": "",
+        "lowered_grasp": False,
     }
-    if item["head_uv"] is None:
+    if item["pixels"] is None:
         result["reason"] = "座標を読めませんでした"
+        return result
+
+    depth_mm = np.array(Image.open(item["depth"]))
+    depth_m = depth_mm.astype(np.float32) / 1000.0
+    grasp_uv = (item["pixels"][0] / IMAGE_WIDTH, item["pixels"][1] / IMAGE_HEIGHT)
+    place_uv = (item["pixels"][2] / IMAGE_WIDTH, item["pixels"][3] / IMAGE_HEIGHT)
+    grasp_depth = sample_depth(depth_m, grasp_uv)
+    place_depth = sample_depth(depth_m, place_uv)
+    if grasp_depth <= 0.0 or place_depth <= 0.0:
+        result["reason"] = "深度が無効です"
         return result
 
     model = build_model()
     data = mujoco.MjData(model)
+    outcome = None
+    for lowered in (False, True):
+        outcome = _play(
+            mujoco,
+            model,
+            data,
+            item,
+            grasp_uv,
+            place_uv,
+            grasp_depth,
+            place_depth,
+            CUBE_HALF if lowered else 0.0,
+        )
+        outcome["lowered_grasp"] = lowered
+        if outcome["ok"] or outcome["lift_height"] is None:
+            break
+        if outcome["lift_height"] >= LIFT_MIN:
+            break
+    result.update(outcome)
+    result["reason"] = "" if result["ok"] else result.get("reason") or "成功条件を満たしません"
+    return result
+
+
+def _play(mujoco, model, data, item, grasp_uv, place_uv, grasp_depth, place_depth, grasp_drop):
+    import numpy as np
+
+    from collect_pick_place import _solve
+    from fr3_sim.duo import ACTIVE_ARM, arm_joints, pinch_site, reset_episode, set_arm_ctrl
+    from fr3_sim.ik import arm_dof_indices, arm_qpos, joint_limits
+    from fr3_sim.project import depth_point
+    from fr3_sim.scene import CUBE_HALF, GRIPPER_OPEN, HOME_Q
+    from fr3_sim.task import LIFT_MIN, PLACE_MAX_ERROR
+
+    result = {
+        "ok": False,
+        "lift_height": None,
+        "place_error": None,
+        "reason": "",
+    }
     reset_episode(model, data, (item["start_xy"][0], item["start_xy"][1]))
     mujoco.mj_forward(model, data)
+    grasp_hit = depth_point(model, data, HEAD, grasp_uv, grasp_depth)
+    place_hit = depth_point(model, data, HEAD, place_uv, place_depth)
+    if grasp_hit is None or place_hit is None:
+        result["reason"] = "深度から位置を戻せません"
+        return result
+    grasp = np.array([grasp_hit[0], grasp_hit[1], grasp_hit[2] - grasp_drop])
+    place = np.array([place_hit[0], place_hit[1], place_hit[2] + CUBE_HALF])
+
     joints = arm_joints(ACTIVE_ARM)
     right_joints = arm_joints("right")
     site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, pinch_site(ACTIVE_ARM))
@@ -262,14 +257,6 @@ def _execute(item: dict) -> dict:
         set_arm_ctrl(model, data, ACTIVE_ARM, HOME_Q, GRIPPER_OPEN)
         mujoco.mj_step(model, data)
     rest = data.xpos[cube_id].copy()
-    grasp_hit = plane_point(model, data, HEAD, (item["head_uv"][0], item["head_uv"][1]), float(rest[2]))
-    place_hit = plane_point(model, data, HEAD, (item["head_uv"][2], item["head_uv"][3]), float(rest[2]))
-    if grasp_hit is None or place_hit is None:
-        result["reason"] = "視線が平面に交わりません"
-        return result
-
-    grasp = np.array([grasp_hit[0], grasp_hit[1], rest[2]])
-    place = np.array([place_hit[0], place_hit[1], rest[2]])
     above = 0.12
     grip = 220.0
     waypoints = (
@@ -286,8 +273,8 @@ def _execute(item: dict) -> dict:
         plan = _solve(mujoco, model, data, site_id, dofs, limits, joints, waypoints)
     except SystemExit as exc:
         result["reason"] = str(exc)
-        result["grasp_xy"] = [round(float(grasp[0]), 4), round(float(grasp[1]), 4)]
-        result["predicted_place_xy"] = [round(float(place[0]), 4), round(float(place[1]), 4)]
+        result["grasp_xy"] = [round(float(grasp[0]), 4), round(float(grasp[1]), 4), round(float(grasp[2]), 4)]
+        result["predicted_place_xyz"] = [round(float(place[0]), 4), round(float(place[1]), 4), round(float(place[2]), 4)]
         return result
 
     q_prev = arm_qpos(model, data, joints)
@@ -323,8 +310,8 @@ def _execute(item: dict) -> dict:
             "ok": bool(ok),
             "lift_height": round(lift_height, 4),
             "place_error": round(place_error, 4),
-            "grasp_xy": [round(float(grasp[0]), 4), round(float(grasp[1]), 4)],
-            "predicted_place_xy": [round(float(place[0]), 4), round(float(place[1]), 4)],
+            "grasp_xy": [round(float(grasp[0]), 4), round(float(grasp[1]), 4), round(float(grasp[2]), 4)],
+            "predicted_place_xyz": [round(float(place[0]), 4), round(float(place[1]), 4), round(float(place[2]), 4)],
             "right_error": round(right_error, 4),
             "reason": "" if ok else "成功条件を満たしません",
         }
