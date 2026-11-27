@@ -64,6 +64,14 @@ BELT_START_Y = -0.20
 BELT_HALF_WIDTH = 0.07
 BELT_TICK_COUNT = 5
 
+# ペグインホール。円柱は直径 4 cm、高さ 8 cm。4 cm の立方体と同じく指が挟める太さ。
+# 穴は奥（+X）。角穴の上に漏斗を付け、置き位置のずれを案内する。
+PEG_RADIUS = 0.02
+PEG_HALF_HEIGHT = 0.04
+HOLE_XY = (0.66, 0.00)
+HOLE_INNER = 0.028
+FUNNEL_MOUTH = 0.058
+
 
 def look_xyaxes(pos, target, world_up=(0.0, 0.0, 1.0)) -> np.ndarray:
     """MuJoCo カメラの xyaxes。カメラは自分の -Z 方向を見る。"""
@@ -87,7 +95,7 @@ def look_xyaxes(pos, target, world_up=(0.0, 0.0, 1.0)) -> np.ndarray:
     return np.concatenate([cam_x, cam_y])
 
 
-def build_spec(*, pick_place: bool = False, conveyor: bool = False) -> mujoco.MjSpec:
+def build_spec(*, pick_place: bool = False, conveyor: bool = False, assembly: bool = False) -> mujoco.MjSpec:
     if not assets_ready():
         raise FileNotFoundError(
             "Menagerie のモデルがありません。先に python scripts/fetch_assets.py を実行してください。"
@@ -184,7 +192,7 @@ def build_spec(*, pick_place: bool = False, conveyor: bool = False) -> mujoco.Mj
         contype=0,
         conaffinity=0,
     )
-    if pick_place or conveyor:
+    if pick_place or conveyor or assembly:
         # ベースは作業台に載っているので、台との接触は切る。物体と指は台に触れてよい。
         table.contype = 1
         table.conaffinity = 1
@@ -192,6 +200,10 @@ def build_spec(*, pick_place: bool = False, conveyor: bool = False) -> mujoco.Mj
         table.friction = [1.0, 0.005, 0.0001]
         arm.add_exclude(bodyname1="world", bodyname2="fr3v2_link0")
         arm.add_exclude(bodyname1="world", bodyname2="fr3v2_link1")
+    if assembly:
+        _add_peg(world)
+        _add_socket(world)
+    elif pick_place or conveyor:
         start_y = BELT_START_Y if conveyor else PICK_XY[1]
         cube = world.add_body(name="cube", pos=[PICK_XY[0], start_y, CUBE_HALF + 0.01])
         cube.add_freejoint(name="cube_free")
@@ -269,8 +281,95 @@ def build_spec(*, pick_place: bool = False, conveyor: bool = False) -> mujoco.Mj
     return arm
 
 
-def build_model(*, pick_place: bool = False, conveyor: bool = False) -> mujoco.MjModel:
-    return build_spec(pick_place=pick_place, conveyor=conveyor).compile()
+def build_model(
+    *, pick_place: bool = False, conveyor: bool = False, assembly: bool = False
+) -> mujoco.MjModel:
+    return build_spec(pick_place=pick_place, conveyor=conveyor, assembly=assembly).compile()
+
+
+def _add_peg(world) -> None:
+    peg = world.add_body(name="peg", pos=[PICK_XY[0], PICK_XY[1], PEG_HALF_HEIGHT + 0.01])
+    peg.add_freejoint(name="peg_free")
+    peg.add_geom(
+        name="peg_geom",
+        type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+        size=[PEG_RADIUS, PEG_HALF_HEIGHT],
+        mass=0.08,
+        rgba=[0.85, 0.55, 0.15, 1.0],
+        condim=6,
+        friction=[1.3, 0.001, 0.3],
+    )
+
+
+def _add_socket(world) -> None:
+    """角穴と、その上の板を傾けた漏斗。指は穴に入れず、ペグだけを落とす。"""
+    hx, hy = HOLE_XY
+    thickness = 0.006
+    wall_height = 0.050
+    inner = HOLE_INNER
+    mouth = FUNNEL_MOUTH
+    z0 = wall_height - 0.004
+    z1 = 0.078
+    _socket_wall(world, "hole_px", [hx + inner + thickness, hy, wall_height / 2], [thickness, inner + thickness * 2, wall_height / 2])
+    _socket_wall(world, "hole_nx", [hx - inner - thickness, hy, wall_height / 2], [thickness, inner + thickness * 2, wall_height / 2])
+    _socket_wall(world, "hole_py", [hx, hy + inner + thickness, wall_height / 2], [inner, thickness, wall_height / 2])
+    _socket_wall(world, "hole_ny", [hx, hy - inner - thickness, wall_height / 2], [inner, thickness, wall_height / 2])
+    run = mouth - inner
+    rise = z1 - z0
+    slope = float(np.hypot(run, rise))
+    mid_z = (z0 + z1) / 2
+    _funnel_plate(world, "funnel_px", [hx + (inner + mouth) / 2, hy, mid_z], slope, mouth * 2, (run, 0.0, rise), (-rise, 0.0, run))
+    _funnel_plate(world, "funnel_nx", [hx - (inner + mouth) / 2, hy, mid_z], slope, mouth * 2, (-run, 0.0, rise), (rise, 0.0, run))
+    _funnel_plate(world, "funnel_py", [hx, hy + (inner + mouth) / 2, mid_z], slope, mouth * 2, (0.0, run, rise), (0.0, -rise, run))
+    _funnel_plate(world, "funnel_ny", [hx, hy - (inner + mouth) / 2, mid_z], slope, mouth * 2, (0.0, -run, rise), (0.0, rise, run))
+
+
+def _socket_wall(world, name: str, pos: list[float], size: list[float]) -> None:
+    world.add_geom(
+        name=name,
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        pos=pos,
+        size=size,
+        rgba=[0.25, 0.27, 0.30, 1.0],
+        condim=6,
+        friction=[0.25, 0.001, 0.02],
+    )
+
+
+def _funnel_plate(
+    world,
+    name: str,
+    pos: list[float],
+    slope: float,
+    span: float,
+    along: tuple[float, float, float],
+    normal: tuple[float, float, float],
+) -> None:
+    # 薄い方向を法線、長い方向を斜面に合わせる。法線は穴の内側かつ上を向く。
+    world.add_geom(
+        name=name,
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        pos=pos,
+        size=[slope / 2, span / 2, 0.003],
+        quat=_quat_xz(along, normal).tolist(),
+        rgba=[0.35, 0.38, 0.42, 1.0],
+        condim=6,
+        friction=[0.25, 0.001, 0.02],
+    )
+
+
+def _quat_xz(x_direction: tuple[float, float, float], z_direction: tuple[float, float, float]) -> np.ndarray:
+    """ローカル +X を斜面方向、ローカル +Z を法線に向ける。"""
+    z_axis = np.asarray(z_direction, dtype=float)
+    z_axis /= np.linalg.norm(z_axis)
+    x_axis = np.asarray(x_direction, dtype=float)
+    x_axis = x_axis - z_axis * float(np.dot(x_axis, z_axis))
+    x_axis /= np.linalg.norm(x_axis)
+    y_axis = np.cross(z_axis, x_axis)
+    rotation = np.column_stack([x_axis, y_axis, z_axis])
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, rotation.flatten())
+    return quat
 
 
 def apply_arm_qpos(model: mujoco.MjModel, data: mujoco.MjData, q: np.ndarray) -> None:
