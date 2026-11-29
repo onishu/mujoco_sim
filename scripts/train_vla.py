@@ -33,7 +33,7 @@ def main() -> None:
     if not args.dataset.is_dir():
         raise SystemExit("先に scripts/convert_vla_dataset.py を実行してください。")
     output = args.output or (ROOT / "outputs" / f"vla_{args.policy}")
-    steps = args.steps if args.steps is not None else (250 if args.policy == "smolvla" else 800)
+    steps = args.steps if args.steps is not None else (2000 if args.policy == "smolvla" else 10000)
     batch_size = args.batch if args.batch is not None else (1 if args.policy == "smolvla" else 4)
 
     import torch
@@ -67,15 +67,18 @@ def main() -> None:
         for batch in loader:
             batch = _squeeze_single_step(batch)
             batch = preprocessor(batch)
-            loss, _details = policy.forward(batch)
+            loss, details = policy.forward(batch)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             grad_clip = policy.config.get_optimizer_preset().grad_clip_norm
             torch.nn.utils.clip_grad_norm_(trainable, grad_clip)
             optimizer.step()
             step += 1
-            if step == 1 or step % 25 == 0 or step == steps:
-                print(f"step {step}  loss {float(loss.detach().cpu()):.4f}", flush=True)
+            if step == 1 or step % 100 == 0 or step == steps:
+                extra = ""
+                if details.get("l1_loss") is not None:
+                    extra = f"  l1 {details['l1_loss']:.4f}"
+                print(f"step {step}  loss {float(loss.detach().cpu()):.4f}{extra}", flush=True)
             if step >= steps:
                 break
     output.mkdir(parents=True, exist_ok=True)
@@ -91,18 +94,20 @@ def _config(make_policy_config, kind: str):
             "act",
             device="cuda",
             chunk_size=32,
-            n_action_steps=32,
+            n_action_steps=16,
             dim_model=256,
             dim_feedforward=1024,
             n_encoder_layers=4,
             n_decoder_layers=1,
-            use_vae=True,
+            use_vae=False,
+            optimizer_lr=1e-4,
+            optimizer_lr_backbone=1e-5,
         )
     return make_policy_config(
         "smolvla",
         device="cuda",
-        chunk_size=16,
-        n_action_steps=16,
+        chunk_size=32,
+        n_action_steps=32,
         freeze_vision_encoder=True,
         train_expert_only=True,
         load_vlm_weights=True,
