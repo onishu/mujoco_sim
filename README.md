@@ -149,21 +149,41 @@ python scripts/duo_pick_place.py --sentence "赤い箱を左へ置いて"
 
 このマシンでは、左腕が立方体を約 10 cm 持ち上げ、3つの文すべてで置き位置のずれは 1 cm 未満です。右腕のずれは約 0.03 rad です。肩が傾いているため、接触中に逆運動学を1歩ずつ解くと腕が持ち上がりません。関節角は接触の前に解いて再生しています。
 
+## タスク
+
+箱を動かすタスクは `fr3_sim/tasks.py` に登録します。どれも同じ双腕シーン、同じカメラ、同じ入出力で、左腕が一辺 4 cm の箱を動かします。成功条件と分割は [docs/pick_place_experiment.md](docs/pick_place_experiment.md) です。
+
+| `--task` | 箱 | 文の例 |
+|---|---|---|
+| `pick_place` | 赤 | 赤い箱を左へ置いて |
+| `color_pick` | 赤、青、緑 | 青い箱を右へ置いて |
+| `stack` | 赤、青 | 赤い箱を青い箱の上に置いて |
+
+評価用は、どのタスクも 9 本で固定です。掴む箱の開始位置は x = 0.58 m、y = -0.08、0、0.08 m。学習用の開始位置は x 0.44–0.60 m、y -0.10–0.10 m の乱数で、評価用の開始位置から 2 cm 以内は使いません。掴まない箱が水平に 2 cm 以上動いたら失敗です。
+
 ## 言語つきのログ
 
-同じ実行を、VLM 用の画像座標と VLA 用の関節指令として残します。開始位置は x が 0.46、0.52、0.58 m、y が -0.08、0、0.08 m。文は3つです。x = 0.58 m は `split` が `val` で、学習には使いません。
+手本の実行を、VLM 用の画像座標と VLA 用の関節指令として残します。手本は接触の前に関節角を解いて再生します。評価用 9 本と学習用 300 本です。
 
 ```bash
-python scripts/collect_pick_place.py
+python scripts/collect_task.py --task pick_place
 ```
 
-ログは `outputs/dataset/` に出ます。画像は 20 fps の JPEG です。同じ画素の深度は `depth/` に、ミリメートルの 16bit PNG で残します。0 はセンサ範囲の外です。頭は 0.10–15 m、手首は 0.07–0.50 m。`actions.csv` の関節は再生した指令で、把持点と置き点は頭と両手首の正規化座標です。画面の外は空欄です。VLA を学習するときは、深度と、この座標の列と `meta.json` の置き位置を読ませません。正面からの映像は確認用で、このログには入れません。
+ログは `outputs/dataset_<task>/` に出ます。画像は 20 fps の JPEG です。同じ画素の深度は `depth/` に、ミリメートルの 16bit PNG で残します。0 はセンサ範囲の外です。頭は 0.10–15 m、手首は 0.07–0.50 m。`actions.csv` の関節は再生した指令で、把持点と置き点は頭と両手首の正規化座標です。画面の外は空欄です。VLA を学習するときは、深度と、この座標の列と `meta.json` の置き位置を読ませません。正面からの映像は確認用で、このログには入れません。各エピソードは `meta.json` を最後に書くので、途中で止まったエピソードは次の実行で取り直します。
 
-このマシンでは 27 本すべて成功し、持ち上げは 10 cm 以上、置き位置のずれは最大 1.4 cm です。うち 9 本が評価用です。
+このマシンでは、3つのタスクとも手本は 309 本すべて成功します。
+
+## 重いジョブの制限
+
+学習、収集、評価は `scripts/run_limited.sh` から動かします。メモリは 24 GB まで、CPU は 8 スレッドのうち 6 で、優先度を下げます。`scripts/monitor_system.py` が 2 秒ごとに GPU と CPU の温度、空きメモリを `outputs/monitor/<名前>.csv` に書き、GPU 83 °C、CPU 85 °C、空きメモリ 4 GB 未満で止めます。
+
+```bash
+scripts/run_limited.sh train_pp .venv_vlm/bin/python -u scripts/train_vla.py --policy smolvla --dataset outputs/vla_pick_place
+```
 
 ## 視覚言語モデルによる指示
 
-Qwen2.5-VL-3B-Instruct が、最初の RGB（頭と両手首）を見て、頭の画素を1つの文に書きます。その画素の頭の深度で位置を決め、腕は既存の逆運動学で追います。置き位置の指先は、測った台の高さに 2 cm を足します。把持で持ち上げが 5 cm に届かないときは、指先を 2 cm 下げてもう一度動かします。シミュレーションとモデルは GPU を同時に使いません。
+Qwen2.5-VL-3B-Instruct が、最初の RGB（頭と両手首）を見て、頭の画素を1つの文に書きます。その画素の頭の深度で位置を決め、腕は手本と同じ逆運動学で追います。置き位置の指先は、測った面の高さに 2 cm を足します。把持で持ち上げが 5 cm に届かないときは、指先を 2 cm 下げてもう一度動かします。シミュレーションとモデルは GPU を同時に使いません。
 
 モデル用の仮想環境はシミュレーション用とは別にします。PyTorch は CUDA 12.6 のホイールです。
 
@@ -175,42 +195,49 @@ python3 -m venv .venv_vlm
 .venv_vlm/bin/python scripts/vlm_pick_place.py
 ```
 
-`.venv_vlm/` は git の対象外です。結果は `outputs/vlm_pick_place/` に出ます。
+`.venv_vlm/` は git の対象外です。プロンプトだけでは、文に書かれた画素が箱を指さず、成功は 0 です。
 
-プロンプトだけでは、文に書かれた画素が箱を指しません。このマシンでは成功は 0 です。
-
-追加学習は、学習用 18 本の頭の画素を文の正解にして、言語側だけに LoRA を足します。視覚エンコーダは固定します。
+追加学習は、学習用 300 本の頭の画素を文の正解にして、言語側だけに LoRA を足します。視覚エンコーダは固定します。正解の把持点は箱の中心、置き点は置く面の中心です。
 
 ```bash
-.venv_vlm/bin/python scripts/train_vlm_lora.py
-.venv_vlm/bin/python scripts/vlm_pick_place.py --adapter outputs/vlm_lora --output outputs/vlm_lora_eval
+.venv_vlm/bin/python scripts/train_vlm_lora.py --dataset outputs/dataset_pick_place --epochs 3 --output outputs/vlm_lora_pick_place
+.venv_vlm/bin/python scripts/vlm_pick_place.py --dataset outputs/dataset_pick_place --adapter outputs/vlm_lora_pick_place --output outputs/vlm_lora_pick_place_eval
 ```
-
-重みは `outputs/vlm_lora/` に出ます。このマシンでは、置き場所の画素は3つの文どおりになります。把持の画素は箱の近くですが、9本とも箱を持ち上げられず、成功は 0 です。
 
 ## 視覚言語行動モデルによる関節指令
 
-学習用 18 本の RGB と、左腕の関節指令だけを LeRobot の形式にします。深度、画像座標、`meta.json` の置き位置は入れません。画像は 240×320 に縮めます。SmolVLA は文を読み、視覚エンコーダは固定します。ACT は言語を使いません。シミュレーションとは別プロセスで学習します。
+RGB と左腕の関節指令だけを LeRobot の形式にします。深度、画像座標、`meta.json` の置き位置は入れません。画像は 240×320 に縮めます。SmolVLA は文を読み、視覚エンコーダは固定します。ACT は言語を使わない対照です。
 
 ```bash
-.venv_vlm/bin/python scripts/convert_vla_dataset.py
-.venv_vlm/bin/python scripts/train_vla.py --policy act
-.venv_vlm/bin/python scripts/train_vla.py --policy smolvla --steps 20000 --batch 16 --output outputs/vla_smolvla_20k
-.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_act --split val --output outputs/vla_act_val
-.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_smolvla_20k --split train --no-video --output outputs/vla_smolvla_20k_train
-.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_smolvla_20k --split val --output outputs/vla_smolvla_20k_val
+.venv_vlm/bin/python scripts/convert_vla_dataset.py --dataset outputs/dataset_pick_place --output outputs/vla_pick_place
+.venv_vlm/bin/python scripts/train_vla.py --policy smolvla --dataset outputs/vla_pick_place --steps 30000 --batch 16 --output outputs/vla_smolvla_pick_place
+.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_smolvla_pick_place --dataset outputs/vla_pick_place --source outputs/dataset_pick_place --split val --output outputs/vla_smolvla_pick_place_val
 ```
 
-重みと変換後のデータは `outputs/` に出ます。予測した 32 ステップは最後まで使ってから、次の観測を取ります。途中で観測し直すと指が箱から外れます。SmolVLA は区間ごとに乱数から指令を作るので、評価は各エピソードの先頭で同じ乱数種に戻します。成功は、持ち上げ 5 cm 以上、置き位置の水平誤差 6 cm 以下、台の上に戻ることです。
+予測した 32 ステップは最後まで使ってから、次の観測を取ります。SmolVLA は区間ごとに乱数から指令を作るので、評価は各エピソードの先頭で同じ乱数種に戻します。評価は 400 フレーム（20 秒）まで動かします。手本は 300 フレームで、それより少し遅い方策が箱を持ったまま打ち切られないようにするためです。採点は、指を閉じているあいだの指先と箱の最短距離も残します。
 
-採点は、指を閉じているあいだの指先と箱の最短距離も残します。掴み損ねと置き間違いを分けるためです。
+方策が評価で届かないときは、DAgger で学習用を足します。学習用の開始位置で方策を 30–170 フレームの乱数だけ動かし、そこから手本が引き継ぎます。箱を持っていればそのまま運び、持っていなければ指を開いて 6 cm 上がってから掴み直します。残すのは引き継いだあとの成功した区間だけです。元のデータと合わせて変換し、前の重みから学習を続けます。
 
-このマシンでは、ACT を 10000 ステップ、バッチ 4 で学習しました。学習用 18 本の成功は 2 本です。言語を読まないので、開始位置ごとに3つの文で同じ動きをします。y = 0 から始める 6 本は箱を掴めません。評価用 9 本はどれも持ち上げず、成功は 0 です。
+```bash
+.venv_vlm/bin/python scripts/dagger_collect.py --policy outputs/vla_smolvla_pick_place --dataset outputs/vla_pick_place --task pick_place --episodes 200 --output outputs/dagger_pick_place_1
+.venv_vlm/bin/python scripts/convert_vla_dataset.py --dataset outputs/dataset_pick_place outputs/dagger_pick_place_1 --output outputs/vla_pick_place_d1
+.venv_vlm/bin/python scripts/train_vla.py --policy smolvla --dataset outputs/vla_pick_place_d1 --init outputs/vla_smolvla_pick_place --steps 15000 --batch 16 --output outputs/vla_smolvla_pick_place_d1
+```
 
-SmolVLA は 20000 ステップ、バッチ 16 で学習しました（約 85 分）。学習用 18 本はすべて成功し、置き位置は3つの文どおりに分かれます。誤差は最大 2.2 cm です。評価用 9 本は、指を閉じた位置が箱から 2〜6 cm ずれて掴めず、成功は 0 です。学習した開始位置の x は 0.46 m と 0.52 m だけで、評価の 0.58 m はその外側です。右腕は、どちらの方策でもホームから 0.03 rad 以内です。
+重みと変換後のデータは `outputs/` に出ます。
+
+## 結果
+
+評価用 9 本の成功数です。目標は 6 本以上です。
+
+| タスク | SmolVLA | ACT（言語なし） | VLM（LoRA） |
+|---|---|---|---|
+| `pick_place` | 9（DAgger 1 回） | 2 | 7 |
+
+`pick_place` の SmolVLA は、学習用 300 本で 30000 ステップ学習すると 5 本です。DAgger で 199 本を足し、15000 ステップ続けると 9 本になり、置き位置の誤差は最大 2.8 cm です。ACT は文によらず奥へ置き、成功は文が「奥」の 2 本です。VLM は 3 エポックで 7 本です。失敗した 2 本は開始位置 (0.58, -0.08) で、把持の画素が箱の中心から約 4 cm 外れ、持ち上げられません。右腕は、どの方策でもホームから 0.03 rad 以内です。
 
 ## まだ入れていないもの
 
 - よりきついクリアランスの組み立て、パズル
-- 評価用 9 本が成功条件を満たすまで方策を改善すること
+- 両手での受け渡し
 - タオルなどの布。Genesis 側で、単腕の布と双腕の関節動作はすでに動かしている
