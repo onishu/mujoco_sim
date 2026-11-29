@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset", type=Path, default=ROOT / "outputs" / "vla_dataset")
     parser.add_argument("--source", type=Path, default=ROOT / "outputs" / "dataset")
     parser.add_argument("--episode", type=int, default=0)
-    parser.add_argument("--split", choices=("val",), default=None)
+    parser.add_argument("--split", choices=("val", "train"), default=None)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--frames", type=int, default=300)
     parser.add_argument("--no-video", action="store_true")
@@ -93,7 +93,7 @@ def main() -> None:
         mark = "成功" if result["ok"] else "失敗"
         print(
             f"{result['episode']} {mark}  持ち上げ {result['lift_height']} m  "
-            f"誤差 {result['place_error']} m  終了 {result['final_xy']}",
+            f"誤差 {result['place_error']} m  終了 {result['final_xy']}  閉じた指と箱 {result['closed_gap']} m",
             flush=True,
         )
     succeeded = sum(item["ok"] for item in results)
@@ -104,16 +104,17 @@ def main() -> None:
 
 
 def _episodes(args) -> list[tuple[int, dict]]:
-    if args.split != "val":
+    if args.split is None:
         path = args.source / f"{args.episode:03d}" / "meta.json"
         return [(args.episode, json.loads(path.read_text()))]
     found = []
     for path in sorted(args.source.glob("*/meta.json")):
         meta = json.loads(path.read_text())
-        if meta.get("split") == "val":
+        if meta.get("split") == args.split:
             found.append((int(path.parent.name), meta))
-    if len(found) != 9:
-        raise SystemExit(f"評価用は 9 本である必要があります。見つかったのは {len(found)} 本です。")
+    expected = {"val": 9, "train": 18}[args.split]
+    if len(found) != expected:
+        raise SystemExit(f"{args.split} は {expected} 本である必要があります。見つかったのは {len(found)} 本です。")
     return found
 
 
@@ -133,7 +134,7 @@ def _run_episode(
     output: Path,
     image_cls,
 ) -> dict:
-    from fr3_sim.duo import ACTIVE_ARM, RECORD_CAMERAS, arm_joints, reset_episode, set_arm_ctrl
+    from fr3_sim.duo import ACTIVE_ARM, RECORD_CAMERAS, arm_joints, pinch_site, reset_episode, set_arm_ctrl
     from fr3_sim.ik import arm_qpos, joint_limits
     from fr3_sim.scene import CUBE_HALF, GRIPPER_OPEN, HOME_Q
     from fr3_sim.task import LIFT_MIN, PLACE_MAX_ERROR
@@ -143,6 +144,7 @@ def _run_episode(
     right = arm_joints("right")
     limits = joint_limits(model, joints)
     cube_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "cube")
+    pinch_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, pinch_site(ACTIVE_ARM))
     reset_episode(model, data, (float(meta["start_xy"][0]), float(meta["start_xy"][1])))
     for _ in range(400):
         set_arm_ctrl(model, data, "right", HOME_Q, GRIPPER_OPEN)
@@ -158,6 +160,7 @@ def _run_episode(
     peak = 0.0
     right_peak = 0.0
     highest = float(rest[2])
+    closed_gap = float("inf")
     command = np.concatenate([HOME_Q, [GRIPPER_OPEN]]).astype(np.float32)
     for _frame in range(frames):
         observation = _observation(torch, renderer, data, command, meta["sentence"])
@@ -172,6 +175,9 @@ def _run_episode(
         peak = max(peak, float(np.linalg.norm(arm_qpos(model, data, joints) - HOME_Q)))
         right_peak = max(right_peak, float(np.linalg.norm(arm_qpos(model, data, right) - HOME_Q)))
         highest = max(highest, float(data.xpos[cube_id][2]))
+        if command[7] > 110:
+            gap = float(np.linalg.norm(data.site_xpos[pinch_id] - data.xpos[cube_id]))
+            closed_gap = min(closed_gap, gap)
         commands.append(command.copy())
         if videos is not None:
             for name in RECORD_CAMERAS:
@@ -199,6 +205,7 @@ def _run_episode(
         "lift_height": round(lift_height, 4),
         "place_error": round(place_error, 4),
         "final_xy": [round(float(final[0]), 4), round(float(final[1]), 4)],
+        "closed_gap": round(closed_gap, 4) if np.isfinite(closed_gap) else None,
         "peak": round(peak, 4),
         "right_error": round(right_peak, 4),
     }

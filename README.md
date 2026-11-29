@@ -195,16 +195,19 @@ python3 -m venv .venv_vlm
 ```bash
 .venv_vlm/bin/python scripts/convert_vla_dataset.py
 .venv_vlm/bin/python scripts/train_vla.py --policy act
-.venv_vlm/bin/python scripts/train_vla.py --policy smolvla --steps 3000
+.venv_vlm/bin/python scripts/train_vla.py --policy smolvla --steps 20000 --batch 16 --output outputs/vla_smolvla_20k
 .venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_act --split val --output outputs/vla_act_val
-.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_smolvla --split val --no-video --output outputs/vla_smolvla_val
+.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_smolvla_20k --split train --no-video --output outputs/vla_smolvla_20k_train
+.venv_vlm/bin/python scripts/rollout_vla.py --policy outputs/vla_smolvla_20k --split val --output outputs/vla_smolvla_20k_val
 ```
 
 重みと変換後のデータは `outputs/` に出ます。予測した 32 ステップは最後まで使ってから、次の観測を取ります。途中で観測し直すと指が箱から外れます。SmolVLA は区間ごとに乱数から指令を作るので、評価は各エピソードの先頭で同じ乱数種に戻します。成功は、持ち上げ 5 cm 以上、置き位置の水平誤差 6 cm 以下、台の上に戻ることです。
 
-このマシンでは、ACT を 10000 ステップ学習しました。学習用の 000（「赤い箱を奥へ置いて」）は箱を 12.5 cm 持ち上げ、開始位置の近く（x 0.44 m、y -0.08 m）へ戻します。目標は x 0.68 m、y 0 なので、誤差は 25 cm です。見たことのない開始位置の 9 本はどれも持ち上げず、成功は 0 です。
+採点は、指を閉じているあいだの指先と箱の最短距離も残します。掴み損ねと置き間違いを分けるためです。
 
-SmolVLA は 3000 ステップ学習しました。乱数種を固定した実行では、学習用の 3 本も評価用の 9 本も箱を持ち上げず、成功は 0 です。種を固定しない実行では、学習用の 000 が約 10 cm 持ち上がることがあります。そのときも置き誤差は 10 cm を超え、目標の y 0 には届きません。評価用で持ち上がったのも 1 本だけで、誤差は 8.5 cm でした。右腕は、どちらの方策でもホームから 0.03 rad 以内です。
+このマシンでは、ACT を 10000 ステップ、バッチ 4 で学習しました。学習用 18 本の成功は 2 本です。言語を読まないので、開始位置ごとに3つの文で同じ動きをします。y = 0 から始める 6 本は箱を掴めません。評価用 9 本はどれも持ち上げず、成功は 0 です。
+
+SmolVLA は 20000 ステップ、バッチ 16 で学習しました（約 85 分）。学習用 18 本はすべて成功し、置き位置は3つの文どおりに分かれます。誤差は最大 2.2 cm です。評価用 9 本は、指を閉じた位置が箱から 2〜6 cm ずれて掴めず、成功は 0 です。学習した開始位置の x は 0.46 m と 0.52 m だけで、評価の 0.58 m はその外側です。右腕は、どちらの方策でもホームから 0.03 rad 以内です。
 
 ## まだ入れていないもの
 

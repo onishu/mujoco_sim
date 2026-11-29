@@ -59,7 +59,16 @@ def main() -> None:
         flush=True,
     )
     optimizer = policy.config.get_optimizer_preset().build(_optimizer_params(policy, trainable))
-    loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=0, drop_last=True)
+    scheduler_preset = policy.config.get_scheduler_preset()
+    scheduler = scheduler_preset.build(optimizer, steps) if scheduler_preset is not None else None
+    loader = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=4,
+        drop_last=True,
+        persistent_workers=True,
+    )
     policy.train()
     _keep_frozen_eval(policy)
     step = 0
@@ -73,6 +82,8 @@ def main() -> None:
             grad_clip = policy.config.get_optimizer_preset().grad_clip_norm
             torch.nn.utils.clip_grad_norm_(trainable, grad_clip)
             optimizer.step()
+            if scheduler is not None:
+                scheduler.step()
             step += 1
             if step == 1 or step % 100 == 0 or step == steps:
                 extra = ""
