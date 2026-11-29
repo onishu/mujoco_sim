@@ -25,6 +25,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--steps", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
+    parser.add_argument("--init", type=Path, default=None, help="学習済みの重みから続ける")
     return parser.parse_args()
 
 
@@ -50,7 +51,9 @@ def main() -> None:
         root=args.dataset,
         delta_timestamps=resolve_delta_timestamps(cfg, meta),
     )
-    policy = make_policy(cfg, ds_meta=meta)
+    if args.init is not None:
+        cfg.pretrained_path = args.init
+    policy = make_policy(cfg, ds_meta=meta, pretrained_path=args.init)
     preprocessor, postprocessor = make_pre_post_processors(cfg, dataset_stats=meta.stats)
     trainable = [param for param in policy.parameters() if param.requires_grad]
     frozen = sum(param.numel() for param in policy.parameters() if not param.requires_grad)

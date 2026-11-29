@@ -29,7 +29,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--split", choices=("val", "train"), default=None)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--limit", type=int, default=0, help="0 なら分割の全部")
-    parser.add_argument("--frames", type=int, default=300)
+    # デモは 300 フレーム（15 秒）。方策が少し遅れても置き終われるように、評価は 20 秒にする。
+    parser.add_argument("--frames", type=int, default=400)
     parser.add_argument("--no-video", action="store_true")
     return parser.parse_args()
 

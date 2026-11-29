@@ -21,7 +21,7 @@ from fr3_sim.task import MODEL_CAMERAS  # noqa: E402
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=ROOT / "outputs" / "dataset")
+    parser.add_argument("--dataset", type=Path, nargs="+", default=[ROOT / "outputs" / "dataset"])
     parser.add_argument("--output", type=Path, default=ROOT / "outputs" / "vla_dataset")
     parser.add_argument("--force", action="store_true")
     return parser.parse_args()
@@ -36,7 +36,7 @@ def main() -> None:
 
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-    episodes = train_episodes(args.dataset)
+    episodes = [episode for source in args.dataset for episode in train_episodes(source)]
     dataset = LeRobotDataset.create(
         repo_id=REPO_ID,
         fps=FPS,
@@ -54,7 +54,7 @@ def main() -> None:
                 sample[f"observation.images.{camera}"] = load_rgb(episode, camera, frame)
             dataset.add_frame(sample)
         dataset.save_episode()
-        print(f"変換: {episode.name} {len(commands)} フレーム", flush=True)
+        print(f"変換: {episode.parent.name}/{episode.name} {len(commands)} フレーム", flush=True)
     dataset.finalize()
     print(f"保存: {args.output}", flush=True)
 

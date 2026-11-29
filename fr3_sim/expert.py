@@ -47,6 +47,25 @@ def waypoints(grasp: np.ndarray, place: np.ndarray) -> tuple:
     )
 
 
+def recovery_waypoints(model: mujoco.MjModel, data: mujoco.MjData, grasp_now, place, holding: bool) -> tuple:
+    """途中の状態から最後までの経路点。持っていれば運ぶところから、外していれば開いて掴み直す。"""
+    full = waypoints(np.asarray(grasp_now, dtype=float), np.asarray(place, dtype=float))
+    if holding:
+        return full[4:]
+    site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, pinch_site(ACTIVE_ARM))
+    pinch = data.site_xpos[site_id].copy()
+    release = ("release", pinch + np.array([0.0, 0.0, 0.06]), GRIPPER_OPEN, 1.0)
+    return (release,) + full
+
+
+def holding_target(model: mujoco.MjModel, data: mujoco.MjData, target: str, rest_z: float) -> bool:
+    site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, pinch_site(ACTIVE_ARM))
+    body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, target)
+    lifted = float(data.xpos[body_id][2]) > rest_z + 0.02
+    near = float(np.linalg.norm(data.site_xpos[site_id] - data.xpos[body_id])) < 0.03
+    return lifted and near
+
+
 def solve(model: mujoco.MjModel, data: mujoco.MjData, points: tuple) -> list:
     """経路点ごとの左腕の関節目標。届かなければ SystemExit。"""
     joints = arm_joints(ACTIVE_ARM)
@@ -80,6 +99,7 @@ def play(model: mujoco.MjModel, data: mujoco.MjData, plan: list, target: str, on
     q_prev = arm_qpos(model, data, joints)
     lift_height = 0.0
     right_peak = 0.0
+    max_z = rest_z
     step_index = 0
     for name, q_goal, gripper, duration in plan:
         nsteps = int(round(duration / dt))
@@ -90,10 +110,11 @@ def play(model: mujoco.MjModel, data: mujoco.MjData, plan: list, target: str, on
             set_arm_ctrl(model, data, "right", HOME_Q, GRIPPER_OPEN)
             mujoco.mj_step(model, data)
             right_peak = max(right_peak, float(np.linalg.norm(arm_qpos(model, data, right) - HOME_Q)))
+            max_z = max(max_z, float(data.xpos[body_id][2]))
             if on_step is not None:
                 on_step(step_index, q_cmd, gripper)
             step_index += 1
         q_prev = q_goal
         if name == "lift":
             lift_height = float(data.xpos[body_id][2]) - rest_z
-    return {"lift_height": lift_height, "right_peak": right_peak}
+    return {"lift_height": lift_height, "right_peak": right_peak, "max_z": max_z}

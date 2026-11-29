@@ -139,11 +139,14 @@ def _run_episode(mujoco, model, data, renderer, imageio, episode, task, case, dt
             "frames": frame_index[0],
         }
     )
-    (episode / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
     with (episode / "actions.csv").open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
         writer.writeheader()
         writer.writerows(rows)
+    # meta.json は最後に書く。PC が止まっても、書きかけの回は meta.json がなく、次の実行で取り直す。
+    os.sync()
+    (episode / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+    os.sync()
     return result
 
 
