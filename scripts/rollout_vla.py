@@ -28,6 +28,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--episode", type=int, default=0)
     parser.add_argument("--split", choices=("val", "train"), default=None)
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--limit", type=int, default=0, help="0 なら分割の全部")
     parser.add_argument("--frames", type=int, default=300)
     parser.add_argument("--no-video", action="store_true")
     return parser.parse_args()
@@ -61,10 +62,13 @@ def main() -> None:
     policy.config.n_action_steps = policy.config.chunk_size
     policy.eval()
 
-    model = build_model()
+    from fr3_sim.tasks import meta_to_case
+
+    episodes = _episodes(args)
+    task, _ = meta_to_case(episodes[0][1])
+    model = build_model(task.boxes)
     data = mujoco.MjData(model)
     renderer = mujoco.Renderer(model, height=IMAGE_HEIGHT, width=IMAGE_WIDTH)
-    episodes = _episodes(args)
     results = []
     for index, episode in enumerate(episodes):
         # SmolVLA は区間ごとに乱数から指令を作る。各エピソードの先頭で同じ種に戻す。
@@ -93,7 +97,8 @@ def main() -> None:
         mark = "成功" if result["ok"] else "失敗"
         print(
             f"{result['episode']} {mark}  持ち上げ {result['lift_height']} m  "
-            f"誤差 {result['place_error']} m  終了 {result['final_xy']}  閉じた指と箱 {result['closed_gap']} m",
+            f"誤差 {result['place_error']} m  終了 {result['final_xy']}  閉じた指と箱 {result['closed_gap']} m  "
+            f"ほかの箱 {result['disturbed']} m",
             flush=True,
         )
     succeeded = sum(item["ok"] for item in results)
@@ -112,10 +117,11 @@ def _episodes(args) -> list[tuple[int, dict]]:
         meta = json.loads(path.read_text())
         if meta.get("split") == args.split:
             found.append((int(path.parent.name), meta))
-    expected = {"val": 9, "train": 18}[args.split]
-    if len(found) != expected:
-        raise SystemExit(f"{args.split} は {expected} 本である必要があります。見つかったのは {len(found)} 本です。")
-    return found
+    if args.split == "val" and len(found) != 9:
+        raise SystemExit(f"評価用は 9 本である必要があります。見つかったのは {len(found)} 本です。")
+    if not found:
+        raise SystemExit(f"{args.split} のログがありません: {args.source}")
+    return found[: args.limit] if args.limit else found
 
 
 def _run_episode(
@@ -134,24 +140,24 @@ def _run_episode(
     output: Path,
     image_cls,
 ) -> dict:
-    from fr3_sim.duo import ACTIVE_ARM, RECORD_CAMERAS, arm_joints, pinch_site, reset_episode, set_arm_ctrl
+    from fr3_sim.duo import ACTIVE_ARM, RECORD_CAMERAS, arm_joints, pinch_site, reset_boxes, set_arm_ctrl
+    from fr3_sim.expert import positions, settle
     from fr3_sim.ik import arm_qpos, joint_limits
-    from fr3_sim.scene import CUBE_HALF, GRIPPER_OPEN, HOME_Q
-    from fr3_sim.task import LIFT_MIN, PLACE_MAX_ERROR
+    from fr3_sim.scene import GRIPPER_OPEN, HOME_Q
+    from fr3_sim.tasks import meta_to_case, score
 
     index, meta = episode
+    task, case = meta_to_case(meta)
+    names = [name for name, _ in task.boxes]
     joints = arm_joints(ACTIVE_ARM)
     right = arm_joints("right")
     limits = joint_limits(model, joints)
-    cube_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "cube")
+    cube_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, case.target)
     pinch_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, pinch_site(ACTIVE_ARM))
-    reset_episode(model, data, (float(meta["start_xy"][0]), float(meta["start_xy"][1])))
-    for _ in range(400):
-        set_arm_ctrl(model, data, "right", HOME_Q, GRIPPER_OPEN)
-        set_arm_ctrl(model, data, ACTIVE_ARM, HOME_Q, GRIPPER_OPEN)
-        mujoco.mj_step(model, data)
-    rest = data.xpos[cube_id].copy()
-    goal = np.asarray(meta["place_xy"], dtype=float)
+    reset_boxes(model, data, case.starts)
+    settle(model, data)
+    rest_all = positions(model, data, names)
+    rest = rest_all[case.target]
 
     dt = float(model.opt.timestep)
     frame_interval = max(1, int(round((1.0 / FPS) / dt)))
@@ -184,27 +190,16 @@ def _run_episode(
                 renderer.update_scene(data, camera=name)
                 videos[name].append(renderer.render().copy())
 
-    final = data.xpos[cube_id].copy()
+    final_all = positions(model, data, names)
     lift_height = float(highest - rest[2])
-    place_error = float(np.linalg.norm(final[:2] - goal))
-    ok = (
-        np.isfinite(final).all()
-        and lift_height >= LIFT_MIN
-        and place_error <= PLACE_MAX_ERROR
-        and final[2] <= rest[2] + CUBE_HALF
-        and final[2] <= 0.2
-        and right_peak <= 0.35
-    )
+    scored = score(case, rest_all, final_all, lift_height, right_peak)
     if record:
         _write_commands(output / "commands.csv", commands, dt * frame_interval)
         _write_videos(output, videos, image_cls)
     return {
         "episode": f"{index:03d}",
         "sentence": meta["sentence"],
-        "ok": bool(ok),
-        "lift_height": round(lift_height, 4),
-        "place_error": round(place_error, 4),
-        "final_xy": [round(float(final[0]), 4), round(float(final[1]), 4)],
+        **scored,
         "closed_gap": round(closed_gap, 4) if np.isfinite(closed_gap) else None,
         "peak": round(peak, 4),
         "right_error": round(right_peak, 4),

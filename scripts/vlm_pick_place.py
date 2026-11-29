@@ -97,15 +97,14 @@ def _predict(episodes: list[Path], adapter: Path | None) -> list[dict]:
             Image.open(episode / "images" / name / "0000.jpg").convert("RGB")
             for name in meta["model_cameras"]
         ]
-        text = _ask(processor, model, images, _prompt(meta["sentence"]))
+        text = _ask(processor, model, images, _prompt(meta["sentence"], meta.get("task", "pick_place")))
         pixels = _parse_pixels(text)
         predicted.append(
             {
                 "episode": episode.name,
                 "depth": str(episode / "depth" / HEAD / "0000.png"),
                 "sentence": meta["sentence"],
-                "start_xy": meta["start_xy"],
-                "place_xy": meta["place_xy"],
+                "meta": meta,
                 "raw": text,
                 "pixels": None if pixels is None else [pixels[0], pixels[1], pixels[2], pixels[3]],
             }
@@ -117,14 +116,16 @@ def _predict(episodes: list[Path], adapter: Path | None) -> list[dict]:
     return predicted
 
 
-def _prompt(sentence: str) -> str:
+def _prompt(sentence: str, task_name: str = "pick_place") -> str:
+    from fr3_sim.tasks import get_task
+
     return (
         "1枚目は頭のカメラ、2枚目は左手首、3枚目は右手首です。"
         "座標は1枚目の画素です。左上が原点で、右と下が増える向きです。"
         f"指示は「{sentence}」です。"
-        "赤い箱がある画素と、指示を完了するために箱を置く画素を、次の形の1文で答えてください。"
+        "指示で掴む箱がある画素と、指示を完了するために箱を置く画素を、次の形の1文で答えてください。"
         "箱は (整数, 整数) にあり、置き場所は (整数, 整数) です。"
-        "奥は頭の画像の上側、左は左側、右は右側です。置き場所は箱とは別の、空いている台です。"
+        + get_task(task_name).hint
     )
 
 
@@ -199,7 +200,10 @@ def _execute(item: dict) -> dict:
         result["reason"] = "深度が無効です"
         return result
 
-    model = build_model()
+    from fr3_sim.tasks import meta_to_case
+
+    task, _ = meta_to_case(item["meta"])
+    model = build_model(task.boxes)
     data = mujoco.MjData(model)
     outcome = None
     for lowered in (False, True):
@@ -227,20 +231,21 @@ def _execute(item: dict) -> dict:
 def _play(mujoco, model, data, item, grasp_uv, place_uv, grasp_depth, place_depth, grasp_drop):
     import numpy as np
 
-    from collect_pick_place import _solve
-    from fr3_sim.duo import ACTIVE_ARM, arm_joints, pinch_site, reset_episode, set_arm_ctrl
-    from fr3_sim.ik import arm_dof_indices, arm_qpos, joint_limits
+    from fr3_sim.duo import reset_boxes
+    from fr3_sim.expert import play, positions, settle, solve, waypoints
     from fr3_sim.project import depth_point
-    from fr3_sim.scene import CUBE_HALF, GRIPPER_OPEN, HOME_Q
-    from fr3_sim.task import LIFT_MIN, PLACE_MAX_ERROR
+    from fr3_sim.scene import CUBE_HALF
+    from fr3_sim.tasks import meta_to_case, score
 
+    task, case = meta_to_case(item["meta"])
+    names = [name for name, _ in task.boxes]
     result = {
         "ok": False,
         "lift_height": None,
         "place_error": None,
         "reason": "",
     }
-    reset_episode(model, data, (item["start_xy"][0], item["start_xy"][1]))
+    reset_boxes(model, data, case.starts)
     mujoco.mj_forward(model, data)
     grasp_hit = depth_point(model, data, HEAD, grasp_uv, grasp_depth)
     place_hit = depth_point(model, data, HEAD, place_uv, place_depth)
@@ -249,78 +254,21 @@ def _play(mujoco, model, data, item, grasp_uv, place_uv, grasp_depth, place_dept
         return result
     grasp = np.array([grasp_hit[0], grasp_hit[1], grasp_hit[2] - grasp_drop])
     place = np.array([place_hit[0], place_hit[1], place_hit[2] + CUBE_HALF])
+    result["grasp_xy"] = [round(float(value), 4) for value in grasp]
+    result["predicted_place_xyz"] = [round(float(value), 4) for value in place]
 
-    joints = arm_joints(ACTIVE_ARM)
-    right_joints = arm_joints("right")
-    site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, pinch_site(ACTIVE_ARM))
-    cube_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "cube")
-    dofs = arm_dof_indices(model, joints)
-    limits = joint_limits(model, joints)
-    dt = float(model.opt.timestep)
-    for _ in range(400):
-        set_arm_ctrl(model, data, "right", HOME_Q, GRIPPER_OPEN)
-        set_arm_ctrl(model, data, ACTIVE_ARM, HOME_Q, GRIPPER_OPEN)
-        mujoco.mj_step(model, data)
-    rest = data.xpos[cube_id].copy()
-    above = 0.12
-    grip = 220.0
-    waypoints = (
-        ("approach", grasp + np.array([0.0, 0.0, above]), GRIPPER_OPEN, 3.0),
-        ("descend", grasp, GRIPPER_OPEN, 2.0),
-        ("close", grasp, grip, 1.2),
-        ("lift", grasp + np.array([0.0, 0.0, above]), grip, 1.8),
-        ("carry", place + np.array([0.0, 0.0, above]), grip, 3.0),
-        ("lower", place + np.array([0.0, 0.0, 0.004]), grip, 2.0),
-        ("open", place + np.array([0.0, 0.0, 0.004]), GRIPPER_OPEN, 0.8),
-        ("retreat", place + np.array([0.0, 0.0, above]), GRIPPER_OPEN, 1.2),
-    )
+    settle(model, data)
+    rest = positions(model, data, names)
     try:
-        plan = _solve(mujoco, model, data, site_id, dofs, limits, joints, waypoints)
+        plan = solve(model, data, waypoints(grasp, place))
     except SystemExit as exc:
         result["reason"] = str(exc)
-        result["grasp_xy"] = [round(float(grasp[0]), 4), round(float(grasp[1]), 4), round(float(grasp[2]), 4)]
-        result["predicted_place_xyz"] = [round(float(place[0]), 4), round(float(place[1]), 4), round(float(place[2]), 4)]
         return result
-
-    q_prev = arm_qpos(model, data, joints)
-    lifted = rest.copy()
-    right_error = 0.0
-    for name, q_goal, gripper, duration in plan:
-        nsteps = int(round(duration / dt))
-        for i in range(nsteps):
-            alpha = 0.5 - 0.5 * np.cos(np.pi * i / max(nsteps - 1, 1))
-            q_cmd = q_prev * (1.0 - alpha) + q_goal * alpha
-            set_arm_ctrl(model, data, ACTIVE_ARM, q_cmd, gripper)
-            set_arm_ctrl(model, data, "right", HOME_Q, GRIPPER_OPEN)
-            mujoco.mj_step(model, data)
-            right_error = max(right_error, float(np.linalg.norm(arm_qpos(model, data, right_joints) - HOME_Q)))
-        q_prev = q_goal
-        if name == "lift":
-            lifted = data.xpos[cube_id].copy()
-
-    final = data.xpos[cube_id].copy()
-    goal = np.array(item["place_xy"], dtype=float)
-    lift_height = float(lifted[2] - rest[2])
-    place_error = float(np.linalg.norm(final[:2] - goal))
-    ok = (
-        np.isfinite(final).all()
-        and lift_height >= LIFT_MIN
-        and place_error <= PLACE_MAX_ERROR
-        and final[2] <= rest[2] + CUBE_HALF
-        and final[2] <= 0.2
-        and right_error <= 0.35
-    )
-    result.update(
-        {
-            "ok": bool(ok),
-            "lift_height": round(lift_height, 4),
-            "place_error": round(place_error, 4),
-            "grasp_xy": [round(float(grasp[0]), 4), round(float(grasp[1]), 4), round(float(grasp[2]), 4)],
-            "predicted_place_xyz": [round(float(place[0]), 4), round(float(place[1]), 4), round(float(place[2]), 4)],
-            "right_error": round(right_error, 4),
-            "reason": "" if ok else "成功条件を満たしません",
-        }
-    )
+    played = play(model, data, plan, case.target)
+    scored = score(case, rest, positions(model, data, names), played["lift_height"], played["right_peak"])
+    result.update(scored)
+    result["right_error"] = round(played["right_peak"], 4)
+    result["reason"] = "" if scored["ok"] else "成功条件を満たしません"
     return result
 
 

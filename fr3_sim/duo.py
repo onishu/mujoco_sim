@@ -124,7 +124,12 @@ def _arm_spec() -> mujoco.MjSpec:
     return arm
 
 
-def build_spec() -> mujoco.MjSpec:
+CUBE_RGBA = (0.85, 0.2, 0.15, 1.0)
+# 物体の本体名と色。既定は赤い立方体 1 個。
+DEFAULT_BOXES = (("cube", CUBE_RGBA),)
+
+
+def build_spec(boxes: tuple = DEFAULT_BOXES) -> mujoco.MjSpec:
     spec = mujoco.MjSpec()
     spec.option.impratio = 10
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
@@ -203,17 +208,20 @@ def build_spec() -> mujoco.MjSpec:
         condim=4,
         friction=[1.0, 0.005, 0.0001],
     )
-    cube = world.add_body(name="cube", pos=[START_XY[0], START_XY[1], CUBE_HALF + 0.01])
-    cube.add_freejoint(name="cube_free")
-    cube.add_geom(
-        name="cube_geom",
-        type=mujoco.mjtGeom.mjGEOM_BOX,
-        size=[CUBE_HALF, CUBE_HALF, CUBE_HALF],
-        mass=0.08,
-        rgba=[0.85, 0.2, 0.15, 1.0],
-        condim=4,
-        friction=[1.4, 0.02, 0.001],
-    )
+    for index, (name, rgba) in enumerate(boxes):
+        box = world.add_body(
+            name=name, pos=[START_XY[0], START_XY[1] + 0.1 * index, CUBE_HALF + 0.01]
+        )
+        box.add_freejoint(name=f"{name}_free")
+        box.add_geom(
+            name=f"{name}_geom",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            size=[CUBE_HALF, CUBE_HALF, CUBE_HALF],
+            mass=0.08,
+            rgba=list(rgba),
+            condim=4,
+            friction=[1.4, 0.02, 0.001],
+        )
     head_pos = _world_pos(HEAD_IN_MOUNT)
     world.add_camera(
         name="head",
@@ -234,20 +242,26 @@ def build_spec() -> mujoco.MjSpec:
     return spec
 
 
-def build_model() -> mujoco.MjModel:
-    return build_spec().compile()
+def build_model(boxes: tuple = DEFAULT_BOXES) -> mujoco.MjModel:
+    return build_spec(boxes).compile()
 
 
 def reset_episode(model: mujoco.MjModel, data: mujoco.MjData, start_xy: tuple[float, float]) -> None:
     """データと立方体の位置を戻す。モデルは作り直さない。"""
+    reset_boxes(model, data, {"cube": start_xy})
+
+
+def reset_boxes(model: mujoco.MjModel, data: mujoco.MjData, starts: dict) -> None:
+    """データと各物体の位置を戻す。starts は本体名から (x, y)。"""
     mujoco.mj_resetData(model, data)
     park_home(model, data)
-    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "cube_free")
-    qadr = int(model.jnt_qposadr[joint_id])
-    data.qpos[qadr : qadr + 3] = [start_xy[0], start_xy[1], CUBE_HALF + 0.01]
-    data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
-    vadr = int(model.jnt_dofadr[joint_id])
-    data.qvel[vadr : vadr + 6] = 0.0
+    for name, start_xy in starts.items():
+        joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{name}_free")
+        qadr = int(model.jnt_qposadr[joint_id])
+        data.qpos[qadr : qadr + 3] = [start_xy[0], start_xy[1], CUBE_HALF + 0.01]
+        data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+        vadr = int(model.jnt_dofadr[joint_id])
+        data.qvel[vadr : vadr + 6] = 0.0
     mujoco.mj_forward(model, data)
 
 

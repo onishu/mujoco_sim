@@ -43,8 +43,8 @@ def train_episodes(dataset: Path) -> list[Path]:
         meta = json.loads((episode / "meta.json").read_text())
         if meta["split"] == "train":
             episodes.append(episode)
-    if len(episodes) != 18:
-        raise SystemExit(f"学習用は 18 本である必要があります。見つかったのは {len(episodes)} 本です。")
+    if not episodes:
+        raise SystemExit(f"学習用のログがありません: {dataset}")
     return episodes
 
 

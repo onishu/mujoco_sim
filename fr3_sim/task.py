@@ -17,8 +17,13 @@ CANONICAL_SENTENCE = "赤い箱を奥へ置いて"
 START_XS = (0.46, 0.52, 0.58)
 START_YS = (-0.08, 0.00, 0.08)
 MIN_SEPARATION = 0.08
-# 評価は時刻ではなく開始位置で分ける。x = 0.58 は学習に使わない。
+# 評価は時刻ではなく開始位置で分ける。評価用は x = 0.58 の 3 か所。
 VAL_START_X = 0.58
+VAL_STARTS = tuple((VAL_START_X, y) for y in START_YS)
+# 学習用は範囲内のランダムな開始位置。評価用の開始位置から VAL_EXCLUSION 以内は使わない。
+TRAIN_X_RANGE = (0.44, 0.60)
+TRAIN_Y_RANGE = (-0.10, 0.10)
+VAL_EXCLUSION = 0.02
 
 LIFT_MIN = 0.05
 PLACE_MAX_ERROR = 0.06
