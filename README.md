@@ -2,7 +2,7 @@
 
 Franka Research 3 を MuJoCo 上で動かすための環境です。実機へ載せる前の、剛体タスク用のシミュレータです。
 
-単腕では、Robotiq 2F-85 を付けた FR3 が立方体の把持、コンベア、ペグインホールを行います。双腕では左腕だけが立方体を運び、右腕はホームに置きます。方針は [docs/decisions.md](docs/decisions.md)、VLM と VLA で揃える条件は [docs/pick_place_experiment.md](docs/pick_place_experiment.md) にあります。
+単腕では、Robotiq 2F-85 を付けた FR3 が立方体の把持、コンベア、ペグインホールを行います。双腕では左腕だけが立方体を運び、右腕はホームに置きます。方針は [docs/decisions.md](docs/decisions.md)、VLM と VLA で揃える条件は [docs/pick_place_experiment.md](docs/pick_place_experiment.md) にあります。Physical AI を初めて読む人向けの引き継ぎは [docs/handoff/README.md](docs/handoff/README.md) です。
 
 ## 環境構築
 
